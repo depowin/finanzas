@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba de acceso con Google</title><meta name="robots" content="noindex"><meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#ffd23f">
+<link rel="stylesheet" href="app.css"></head><body><main>
+<h1>Prueba de acceso con Google</h1>
+<p>Comprueba que podéis entrar y compartir una hoja desde vuestros móviles. Usa solo filas inventadas.</p><p id="modo"></p>
+<ol>
+<li><h2>Entrar</h2><p>Elige tu cuenta y acepta el permiso. La app solo verá los archivos que crees o elijas aquí.</p><button data-act="entrar" id="entrar" class="main" disabled>Entrar con Google</button><p data-out="entrar" role="status"></p><p data-out="cuenta" role="status"></p></li>
+<li><h2>Conseguir la hoja</h2><p>La primera persona la crea y la comparte desde Google Drive. La segunda la elige.</p><button data-act="crear" data-needs="in">Crear hoja de prueba</button><p data-out="crear" role="status"></p><button data-act="elegir" data-needs="in">Elegir hoja compartida</button><p data-out="elegir" role="status"></p><p id="hoja"></p></li>
+<li><h2>Escribir y leer</h2><button data-act="filas" data-needs="sheet">Escribir una fila</button><p data-out="filas" role="status"></p><p>Pulsad este a la vez en los dos móviles:</p><button data-act="rafaga" data-needs="sheet">Escribir 10 filas de golpe</button><p data-out="rafaga" role="status"></p></li>
+<li><h2>Renovar la sesión</h2><p>Simula lo que pasa cada hora.</p><button data-act="renovar" data-needs="sheet">Renovar la sesión</button><p data-out="renovar" role="status"></p></li>
+<li><h2>Enviar el resultado</h2><p>El texto incluye el modelo de navegador y qué funciona. No incluye tu correo ni la hoja.</p><button data-act="copiar" class="main">Copiar resultado</button><p id="copiado" role="status"></p><textarea id="texto" hidden readonly rows="12" aria-label="Resultado"></textarea></li>
+</ol>
+<button data-act="salir" data-needs="in">Retirar el permiso y olvidar la hoja</button>
+</main><script type="module" src="app.js"></script></body></html>
