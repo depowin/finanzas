@@ -20,6 +20,7 @@ import { PAGES, freeLevel } from './ui/month.js';
 import { FORMS, categoryChoices, periodChoices } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
+import { settle } from './ui/swipe.js';
 import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, savedFormats, startImport } from './ui/import.js';
 import { readFile, useColumns } from './import/read.js';
 import { importChanges, undoImport } from './usecases/importing.js';
@@ -34,7 +35,7 @@ const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0 };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, tampered: [], imp: null, busyFile: '', fileError: '' });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '' });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -51,12 +52,16 @@ function prepare() {
   if (checked !== state.data.state.PeriodClosures) { checked = state.data.state.PeriodClosures; damagedClosures(s.model).then(list => { const was = memory.tampered.length; memory.tampered = list; if (list.length !== was && s) draw(); }); }
 }
 function draw(focus) {
-  const main = $('#main'), inside = Boolean(state.data); view = Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
+  const main = $('#main'), inside = Boolean(state.data), [name, id = ''] = location.hash.slice(1).split('/'); view = Object.hasOwn(VIEWS, name) ? name : 'inicio';
   document.body.classList.toggle('outside', !inside);
   if (!inside) { s = null; render(main, state.user ? link(state) : gate(state)); }
   else {
-    prepare(); main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(view)); render($('#tabs'), tabs(view, s.canEdit));
-    mount(i => PAGES[view](s, i)); paintChart();
+    prepare(); if (id !== memory.accountId) Object.assign(memory, { accountId: id, months: 4 });
+    // Una cuenta se abre en #cuenta/<id>. Si ya no existe, se vuelve a la lista.
+    const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
+    const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
+    main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section)); render($('#tabs'), tabs(section, s.canEdit));
+    mount(i => PAGES[view](s, i)); settle(); paintChart();
   }
   still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
@@ -133,6 +138,7 @@ const ACTIONS = {
   'import-apart': b => { const n = +b.dataset.id, { choices } = memory.imp; const was = choices.get(n); choices.set(n, { ...was, apart: true, on: true, ...(was?.what?.startsWith('e:') ? { what: undefined } : {}) }); memory.imp.unsorted.add(n); review(); say('Se añadirá como un movimiento nuevo'); },
   'import-save': () => busy(saveImport),
   'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
+  'more-months': () => { memory.months += 6; keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
   close: () => $('#dlg').close()
 };

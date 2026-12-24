@@ -9,13 +9,15 @@ export function screen({ provider, user, model, memory }) {
   // Una transferencia son dos filas; en pantalla es una sola.
   const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
   const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
-  let base = null, tried = null; const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null; const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: model.accounts.slice().sort(byName), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
     uses: new Map(data.reserveMovements.filter(m => m.kind === 'use').map(m => [m.transactionId, m.reserveId])),
     category: id => categories.get(id), person: email => users.find(u => u.email === email)?.name ?? email,
     transferText: t => { const p = pairs.get(t.transferId) ?? [t], out = p.find(x => x.amount < 0), into = p.find(x => x.amount > 0); return `de ${names.get(out?.accountId) ?? 'otra cuenta'} a ${names.get(into?.accountId) ?? 'otra cuenta'}`; },
+    /** Compras, ventas y cambios de valor: van en Inversiones, no con los movimientos del banco. */
+    invested: t => investments.has(t.accountId) || Boolean(t.transferId && pairs.get(t.transferId)?.some(x => investments.has(x.accountId))),
     movements: i => { const p = model.periods[i]; return visible.filter(t => t.budgetDate >= p.from && t.budgetDate <= p.to); },
     later: () => visible.filter(t => t.budgetDate > now.to).sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
     transfers: () => visible.filter(t => t.transferId).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),

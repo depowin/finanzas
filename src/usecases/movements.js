@@ -55,7 +55,7 @@ export const skipOccurrence = o => [{ table: 'Transactions', op: 'discard', reco
 /** Compara con el saldo real del banco y anota la diferencia como ajuste: ni ingreso ni gasto. */
 export function checkBalance(model, accountId, real) {
   const a = model.accounts.find(x => x.id === accountId), diff = real - a.balance; assertOpen(model, model.today); assertAccount(model, accountId, model.today);
-  return { diff, changes: [{ table: 'BalanceChecks', op: 'create', record: { accountId, date: model.today, balance: real } }, ...(diff ? [{ table: 'Transactions', op: 'create', record: { accountId, bankDate: model.today, budgetDate: model.today, description: 'Ajuste al saldo real', amount: diff, type: 'adjustment', status: 'posted' } }] : [])] };
+  return { diff, changes: [{ table: 'BalanceChecks', op: 'create', record: { accountId, date: model.today, balance: real } }, ...(diff ? [{ table: 'Transactions', op: 'create', record: { accountId, bankDate: model.today, budgetDate: model.today, description: a.type === 'investment' ? 'Cambio de valor de las inversiones' : 'Ajuste al saldo real', amount: diff, type: 'adjustment', status: 'posted' } }] : [])] };
 }
 export function saveAccount(model, record) {
   const old = record.version ? model.data.accounts.find(a => a.id === record.id) : null, moved = !old || old.openingBalance !== record.openingBalance || old.openingDate !== record.openingDate;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'; import { createHash } from 'node:crypto'; import test from 'node:test'; import assert from 'node:assert/strict'; import { deflateRawSync } from 'node:zlib';
 import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { saveMovement, deleteMovement } from '../src/usecases/movements.js'; import { saveReserve } from '../src/usecases/reserves.js'; import { closePeriod } from '../src/usecases/closing.js';
 import { beginAt, modelAfter, startChoices, startingAt } from '../src/usecases/starting.js';
+import { accountHistory } from '../src/domain/history.js';
 import { readCsv } from '../src/import/csv.js'; import { defaultSettings, readTable } from '../src/import/table.js'; import { checkStatement } from '../src/import/statement.js'; import { readXlsx } from '../src/import/xlsx.js'; import { readAmount, readDate } from '../src/import/values.js'; import { linesOf, readPdf } from '../src/import/pdf.js'; import { readStatementPdf } from '../src/import/layouts.js'; import { planImport } from '../src/import/match.js'; import { payeeKey } from '../src/import/classify.js'; import { balanceAfter, importChanges, saveCategoryRule, undoImport } from '../src/usecases/importing.js';
 import { joinReads, readReceipt, readReceiptQr } from '../src/import/receipt.js'; import { columnsPdf, kontostandPdf, makePdf, saldoPdf } from './make-pdf.js'; import * as pdf from '../vendor/pdfjs-6.5.438/pdf.min.js'; pdf.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs-6.5.438/pdf.worker.min.js', import.meta.url).href;
 
@@ -128,6 +129,11 @@ test('traer el historial: saldo del banco, saldo sin rellenar, valores escritos 
   h = await late('2027-03-31', 0, 0); o = older(h, HISTORY, { account: 'Bróker', invest: 'Valores', date: '2027-01-05' }); await h.do(o.changes); assert.deepEqual([h.balance('Bróker'), h.balance('Valores'), o.begin.worth.gain], [25000, 60000, 0]);
   h = await late(); o = older(h, HISTORY, { account: 'Bróker', invest: 'Valores', date: '2027-01-05', typed: { cash: 1000, worth: 20000 } }); await h.do(o.changes); assert.deepEqual([h.balance('Bróker'), h.balance('Valores'), o.begin.worth.gain], [26000, 110000, 30000]);
   h = await late('2027-04-10'); await closePeriod(h.p, h.model, h.model.periods.findIndex(p => !p.closed)); assert.equal(startChoices(h.model, h.p.getAccounts().find(a => a.name === 'Bróker'), { from: '2027-01-05' }).min, '2027-03-01'); assert.throws(() => older(h, HISTORY, { account: 'Bróker', date: '2027-01-05' }), /cerrado/);
+});
+test('una cuenta mes a mes: cada mes termina con el saldo del banco', async () => {
+  const h = await late(); assert.deepEqual(accountHistory(h.model, []), []); await h.do(older(h, HISTORY, { account: 'Bróker', invest: 'Valores', date: '2027-01-05' }).changes); const m = h.model, short = n => accountHistory(m, [h.id(n)]).map(x => [x.period.from, x.opening, x.started, x.closing, x.list.length]);
+  assert.deepEqual(short('Bróker'), [['2027-01-01', 0, 0, 40000, 2], ['2027-02-01', 40000, 0, 30000, 1], ['2027-03-01', 30000, 0, 25000, 1]]); assert.deepEqual(short('Común'), [['2027-03-01', 0, 100000, 100000, 0]], 'antes de empezar no hay meses');
+  assert.deepEqual(accountHistory(m, [h.id('Valores')]).map(x => x.closing), [60000, 60000, 110000]); for (const a of m.accounts) assert.equal(accountHistory(m, [a.id]).at(-1).closing, a.balance, a.name);
 });
 test('dinero de una cuenta propia que aún no se llevaba: ahorro, ni ingreso ni disponible, y se une al llegar su historial', async () => {
   const h = await late(), to = `t:${h.id('Común')}`, rows = [['2027-02-10', 'Alba Ejemplo', 50000], ['2027-03-25', 'Tienda', -5000]], o = older(h, rows, { account: 'Bróker', date: '2027-02-01', choices: [[0, { what: to }]] }), was = h.model.result(h.model.current); assert.equal(o.plan.rows[0].before.name, 'Común'); await h.do(o.changes);

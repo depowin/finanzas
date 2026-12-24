@@ -4,6 +4,7 @@ import { bills, icon, jar, look, pig, shelfOfJars } from './drawings.js';
 import { button, head, money, movementRow, short, sums, top, euros } from './common.js';
 import { monthBar, pager } from './pager.js';
 import { formatMoney } from '../domain/money.js';
+import { investmentsPage, sides } from './accounts.js';
 import { nextToClose } from '../usecases/closing.js';
 
 export const freeLevel = r => { const base = r.income + r.expected + r.savingsTransfer; return base > 0 ? r.available / base : 0; };
@@ -44,7 +45,7 @@ const FILTERS = [['todos', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function movementsPage(s, i) {
   const q = plain(s.query), now = i === s.model.current, date = t => t.bankDate || t.expectedDate || t.budgetDate;
-  const show = t => (s.filter === 'todos' || (s.filter === 'pending' ? t.status !== 'posted' : t.type === s.filter)) && (!q || plain([t.description, t.merchant, t.notes, s.category(t.categoryId)?.name, t.type === 'transfer' ? s.transferText(t) : '', formatMoney(Math.abs(t.amount))].filter(Boolean).join(' ')).includes(q));
+  const show = t => !s.invested(t) && (s.filter === 'todos' || (s.filter === 'pending' ? t.status !== 'posted' : t.type === s.filter)) && (!q || plain([t.description, t.merchant, t.notes, s.category(t.categoryId)?.name, t.type === 'transfer' ? s.transferText(t) : '', formatMoney(Math.abs(t.amount))].filter(Boolean).join(' ')).includes(q));
   const all = s.movements(i), posted = all.filter(t => t.status === 'posted' && show(t)).sort((a, b) => date(b).localeCompare(date(a)) || b.updatedAt.localeCompare(a.updatedAt));
   const waiting = now ? [...s.model.result(i).due, ...all.filter(t => t.type === 'transfer' && t.status !== 'posted')].filter(show).sort((a, b) => date(a).localeCompare(date(b))) : [], later = now ? s.later().filter(show) : [];
   const group = (title, list) => list.length > 0 && html`<h2 class="group">${title}</h2><ul class="rows">${list.map(t => movementRow(s, t))}</ul>`;
@@ -63,13 +64,13 @@ const start = s => { const { data } = s.model, step = (done, yes, no, action) =>
   return html`<h2>Para empezar</h2><ul class="steps">${step(has, 'Cuentas añadidas', 'Añade vuestras cuentas y sus saldos', button('Añadir cuenta', 'account', {}, 'btn main'))}${step(data.incomeRules.length, 'Ingresos fijos añadidos', 'Añade los sueldos y otros ingresos fijos', has > 0 && button('Añadir ingreso', 'rule', { kind: 'income' }))}${step(data.recurringExpenses.length, 'Gastos fijos añadidos', 'Añade el alquiler y otros gastos fijos', has > 0 && button('Añadir gasto', 'rule', { kind: 'expense' }))}${step(data.reserves.length, 'Reservas creadas', 'Crea un tarro para lo que se paga una vez al año', has > 0 && button('Crear reserva', 'reserve'))}</ul>`; };
 const add = s => s.canEdit && html`<button type="button" class="btn main desk" data-do="add">Añadir movimiento</button>`;
 
-export const PAGES = { inicio: homePage, movimientos: movementsPage, presupuestos: budgetsPage };
+export const PAGES = { inicio: homePage, movimientos: movementsPage, presupuestos: budgetsPage, inversiones: investmentsPage };
 export const MONTH_VIEWS = {
   inicio: s => {
     if (!s.accounts.length) return html`${top('Inicio', 'Vuestro documento familiar está conectado')}${s.notices}${shelfOfJars()}<p class="empty first">Los tarros se llenarán con vuestro dinero. Empieza añadiendo la primera cuenta.</p><div class="sheet">${s.canEdit && start(s)}</div>`;
     const { data } = s.model, begun = data.incomeRules.length && data.recurringExpenses.length && data.reserves.length;
     return html`<div class="top desk"><h1>Inicio</h1><div class="acts">${add(s)}</div></div>${s.notices}${monthBar(s.model.periods)}${pager(s.model.periods)}<section class="sheet">${!begun && s.canEdit && html`<div class="block">${start(s)}</div>`}${head('Evolución prevista del dinero total')}${s.chart}</section>`;
   },
-  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${s.notices}${monthBar(s.model.periods)}<div class="sheet"><div class="find"><input id="q" type="search" placeholder="Buscar por texto, categoría o importe" aria-label="Buscar movimientos" value="${s.query}"><div class="chips">${FILTERS.map(([k, t]) => html`<button type="button" data-filter="${k}" aria-pressed="${s.filter === k}">${t}</button>`)}</div></div>${pager(s.model.periods)}</div>`,
+  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${sides(s, 'movimientos')}${s.notices}${monthBar(s.model.periods)}<div class="sheet"><div class="find"><input id="q" type="search" placeholder="Buscar por texto, categoría o importe" aria-label="Buscar movimientos" value="${s.query}"><div class="chips">${FILTERS.map(([k, t]) => html`<button type="button" data-filter="${k}" aria-pressed="${s.filter === k}">${t}</button>`)}</div></div>${pager(s.model.periods)}</div>`,
   presupuestos: s => html`${top('Presupuestos')}${s.notices}${monthBar(s.model.periods)}<div class="sheet">${pager(s.model.periods)}</div>`
 };

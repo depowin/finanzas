@@ -1,16 +1,17 @@
-// Entrada, cuentas, configuración y avisos. Las demás pantallas están en month.js y plan.js.
+// Entrada, configuración, menús y avisos. Las demás pantallas están en month.js, plan.js y accounts.js.
 import { html } from './html.js';
-import { icon, jar, look, shelfOfJars, TINT } from './drawings.js';
-import { button, edit, head, money, movementRow, sums, top } from './common.js';
+import { icon, shelfOfJars } from './drawings.js';
+import { button, edit, head, top } from './common.js';
 import { formatMoney } from '../domain/money.js';
-import { formatDate, shortDate } from '../domain/dates.js';
+import { formatDate } from '../domain/dates.js';
 import { ACCOUNT_TYPES } from './forms.js';
+import { ACCOUNT_VIEWS } from './accounts.js';
 import { MONTH_VIEWS } from './month.js';
 import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
 import { getMode } from './theme.js';
 
-export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['configuracion', 'Configuración']];
+export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['configuracion', 'Configuración']];
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
 export const gate = ({ ready, busy, error }) => html`<div class="gate">${shelfOfJars()}<h1>Sabed qué podéis gastar sin tocar el ahorro</h1><p>Entra con la cuenta de Google que tiene acceso al documento familiar. La app solo ve los archivos que crees o elijas con ella.</p>${error && html`<p class="neg" role="alert">${error}</p>`}<button class="btn main" data-do="in" ${ready && !busy ? '' : 'disabled'}>${busy ? 'Abriendo…' : 'Continuar con Google'}</button><button class="btn" data-do="other" ${ready && !busy ? '' : 'disabled'}>Usar otra cuenta</button></div>`;
@@ -26,12 +27,6 @@ export const notices = s => html`${!s.canEdit && html`<p class="why">Puedes cons
   ${s.damaged.length > 0 && html`<p class="why">Hay filas que la app no entiende y no está usando: ${s.damaged.slice(0, 5).map(d => `${d.table}, fila ${d.row}`).join('; ')}${s.damaged.length > 5 ? ` y ${s.damaged.length - 5} más` : ''}. Alguien las cambió a mano. Puedes recuperarlas desde el historial de versiones de Google.</p>`}
   ${s.unbalanced && html`<p class="why">Las cifras de este mes no cuadran entre sí. Descarga una copia en Configuración antes de seguir.</p>`}`;
 
-function accountsView(s) {
-  const { model } = s, r = model.result(model.current), open = s.accounts.filter(a => a.status === 'active'), closed = s.accounts.filter(a => a.status === 'closed'), moves = s.transfers(), checks = new Map(); for (const c of s.checks) if (!checks.has(c.accountId) || checks.get(c.accountId).date < c.date) checks.set(c.accountId, c);
-  return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide"><p class="total"><span>En todas las cuentas</span>${money(model.accounts.reduce((t, a) => t + a.balance, 0))}</p><div class="accs">${open.map(a => html`<article class="acc"><span class="tile" style="--t:${TINT[a.type]}">${icon(a.type)}</span><div><h3>${a.name}</h3><p class="dim">${ACCOUNT_TYPES[a.type]}${a.liquid ? '' : ', no disponible al momento'}${checks.has(a.id) ? `, comprobado el ${shortDate(checks.get(a.id).date)}` : ''}</p></div>${money(a.balance)}${s.canEdit && html`<p class="act">${button('Ajustar saldo', 'balance', { id: a.id, aria: `Ajustar saldo de ${a.name}` }, 'link')}${edit('account', a.id, a.name)}</p>`}</article>`)}</div>${closed.length > 0 && html`<p class="dim lead">Cerradas: ${closed.map(a => html`${a.name} ${s.canEdit && edit('account', a.id, a.name)} `)}</p>`}</section>
-    <section class="eq"><h2>${r.ok ? 'El saldo cuadra' : 'El saldo no cuadra'}</h2><p class="dim lead">Lo que hay en las cuentas coincide con lo que veis en la estantería.</p>${sums([['Disponible hoy', r.available], ['Comprometido', r.committed], ['Reservas', r.reserved], ['Ahorro acumulado', r.saved], ...(r.shift ? [['De otro mes', r.shift]] : []), ['Dinero total', r.total, 1], ...(r.transit ? [['De ello, en camino entre cuentas', r.transit]] : [])])}</section>
-    <section>${head('Entre cuentas propias', s.canEdit && open.length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
-}
 function settingsView(s) {
   const type = s.config.periodType, cats = kind => s.model.data.categories.filter(c => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name, 'es')), chips = kind => html`<div class="cats">${cats(kind).map(c => s.canEdit ? html`<button type="button" class="btn" data-do="category" data-id="${c.id}">${c.name}</button>` : html`<span class="tag">${c.name}</span>`)}</div>`;
   return html`${top('Configuración', 'Familia, meses, documento y seguridad')}<div class="sheet">${s.notices}<div class="grid">
@@ -43,11 +38,11 @@ function settingsView(s) {
     <section><h2>Documento</h2><ul class="set"><li><div><h3>Copia de seguridad</h3><p class="dim">Descarga todo, con su historial. El archivo no va cifrado: guárdalo en un lugar privado.</p></div>${button('Descargar', 'export')}</li><li><div><h3>Cambiar de documento</h3><p class="dim">El actual sigue en Google Drive</p></div>${button('Cambiar', 'change')}</li></ul></section>
     <section><h2>Sesión</h2><ul class="set"><li><div><h3>${s.user.email}</h3><p class="dim">Al salir se borran los datos de la memoria. En este dispositivo nunca se guardan movimientos ni claves.</p></div>${button('Cerrar sesión', 'out')}</li><li><div><h3>Desvincular la app</h3><p class="dim">Retira el permiso concedido en Google</p></div>${button('Desvincular', 'revoke')}</li></ul></section></div></div>`;
 }
-const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'presupuestos', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, cuentas: accountsView, configuracion: settingsView, mas: moreView, importar: importView };
-/** Importar no tiene sitio propio en el menú: forma parte de Movimientos. */
-const place = view => view === 'importar' ? 'movimientos' : view;
+const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'presupuestos', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, importar: importView };
+/** Importar no tiene sitio propio en el menú: forma parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
+const place = view => view === 'importar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 
 export const navigation = view => SECTIONS.map(([k, t]) => html`<a href="#${k}" ${k === place(view) ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`);
-export const tabs = (view, canEdit) => { const at = ['inicio', 'movimientos', 'planificacion'].includes(place(view)) ? place(view) : 'mas', tab = (k, t) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`; return html`${tab('inicio', 'Inicio')}${tab('movimientos', 'Movimientos')}${canEdit && html`<button type="button" class="add" data-do="add"><span>${icon('plus')}</span>Añadir</button>`}${tab('planificacion', 'Planes')}${tab('mas', 'Más')}`; };
+export const tabs = (view, canEdit) => { const at = ['inicio', 'movimientos', 'planificacion'].includes(below(view)) ? below(view) : 'mas', tab = (k, t) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`; return html`${tab('inicio', 'Inicio')}${tab('movimientos', 'Movimientos')}${canEdit && html`<button type="button" class="add" data-do="add"><span>${icon('plus')}</span>Añadir</button>`}${tab('planificacion', 'Planes')}${tab('mas', 'Más')}`; };
 export const reauth = email => html`<h2 id="auth-t">La sesión ha caducado</h2><p>Google la cierra más o menos cada hora. Continúa con ${email} y seguirás donde estabas, sin perder lo escrito.</p><p class="neg" role="alert" id="auth-error"></p><div class="acts"><button class="btn main" data-auth="go">Continuar con Google</button><button class="btn" data-auth="no">Ahora no</button></div>`;
