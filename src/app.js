@@ -21,6 +21,7 @@ import { FORMS, categoryChoices, periodChoices } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { settle } from './ui/swipe.js';
+import { onPull } from './ui/pull.js';
 import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, savedFormats, startImport } from './ui/import.js';
 import { readFile, useColumns } from './import/read.js';
 import { importChanges, undoImport } from './usecases/importing.js';
@@ -36,7 +37,7 @@ const remembered = { get: () => { try { return localStorage.getItem(DOC); } catc
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0 };
 const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '' });
-let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null;
+let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
 const explain = e => e instanceof AppError ? e.message : 'Algo no ha funcionado. Recarga la página e inténtalo de nuevo.';
@@ -105,7 +106,7 @@ const ACTIONS = {
   noinvite: () => { state.invited = null; draw(); },
   out: leave, revoke: async () => { if (!auth.getToken()) await renew(); await auth.revoke(); remembered.set(null); leave(); say('Permiso retirado. El documento sigue en Google Drive.'); },
   change: () => { state.data = null; remembered.set(null); history.replaceState(null, '', location.pathname); draw(true); },
-  refresh: async () => { await withSession(() => state.data.load()); state.loadedAt = Date.now(); stale = false; keepScroll(); say('Datos actualizados'); },
+  refresh: async () => { await withSession(() => state.data.load()); state.loadedAt = Date.now(); stale = false; keepScroll(); say('Datos actualizados'); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
   invite: async () => { const url = `${location.origin}${location.pathname}#doc=${state.data.documentId}`; try { await navigator.clipboard.writeText(url); say('Enlace copiado'); } catch { prompt('Copia este enlace:', url); } },
   export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(state.data.exportAll(), null, 1)], { type: 'application/json' })); a.download = `finanzas-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
   resolve: b => act(() => state.data.resolve(b.dataset.table, b.dataset.id, b.dataset.commit), 'Resuelto'),
@@ -257,4 +258,10 @@ document.addEventListener('visibilitychange', async () => { if (document.hidden 
 readInvite(); paintTheme(); draw();
 const start = async () => { try { await auth.prepare(); state.ready = true; state.error = ''; } catch (e) { state.error = explain(e); } draw(); };
 start(); addEventListener('online', () => { if (!state.ready) start(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+onPull(() => Boolean(state.data) && !$('dialog[open]'), async () => { try { await ACTIONS.refresh(); } catch (e) { say(explain(e)); } });
+if ('serviceWorker' in navigator) {
+  // Al actualizar los datos también se mira si hay versión nueva de la app. No se recarga sola: se perdería la sesión y lo que esté a medias.
+  // Al abrirla ya se carga la última, así que solo se avisa si aparece después.
+  const had = Boolean(navigator.serviceWorker.controller); navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && looking) say('Hay una versión nueva de la app. Ciérrala y ábrela cuando te venga bien.'); });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

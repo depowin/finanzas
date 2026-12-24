@@ -12,7 +12,7 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 
 | Dato | Dónde |
 | --- | --- |
-| Token de Google | Solo en una variable; desaparece al recargar o salir |
+| Token de Google | Solo en una variable; desaparece al recargar, cerrar o salir. Por eso el gesto de tirar hacia abajo actualiza los datos sin recargar la página |
 | Datos financieros | Solo en memoria |
 | Identificador del documento y modo claro u oscuro | `localStorage`; no son sensibles |
 | Extractos y fotos de recibos | Solo en memoria mientras se revisan. No se envían a ningún servicio |
