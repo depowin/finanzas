@@ -122,6 +122,7 @@ const ACTIONS = {
   'delete-account': b => erase('Accounts', b.dataset.id, 'Cuenta borrada'),
   rule: b => openForm('rule', { kind: b.dataset.kind, rule: state.data.get(b.dataset.kind === 'income' ? 'IncomeRules' : 'RecurringExpenses', b.dataset.id) }),
   'end-rule': b => confirm('¿Dejar de repetirlo? Lo ya anotado se conserva.') && change(() => endRule(s.model, b.dataset.kind, b.dataset.id), 'Ya no se repetirá'),
+  'month-moves': b => openForm('month-moves', { type: b.dataset.kind, index: pagerIndex() }),
   'new-jar': () => openForm('new-jar', {}),
   budget: b => { const index = pagerIndex(), id = b.dataset.id; openForm('budget', { categoryId: id, index, amount: id ? s.model.result(index).budgets.find(x => x.categoryId === id).limit : null }); },
   'delete-budget': b => { const { index } = form.data, own = s.model.data.budgets.some(x => x.categoryId === b.dataset.id && x.periodId && x.periodId === s.model.periods[index].row?.id); return change(() => saveBudget(s.model, { categoryId: b.dataset.id, amount: null, onlyIndex: own ? index : null }), 'Presupuesto quitado'); },

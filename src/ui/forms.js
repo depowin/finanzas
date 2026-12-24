@@ -1,7 +1,7 @@
 // Formularios. Cada uno tiene open(s, datos) → contenido, y save(s, campos, inicial) → { changes, message } con la operación ya comprobada.
 import { html } from './html.js';
 import { FREQUENCY } from './plan.js';
-import { button, PERIOD, sums } from './common.js';
+import { button, money, movementRow, PERIOD, sums } from './common.js';
 import { icon, jar } from './drawings.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { formatDate } from '../domain/dates.js';
@@ -79,6 +79,15 @@ export const FORMS = {
     },
     draft: (s, { kind, rule: r }) => ({ kind, ...(r ? { id: r.id, version: r.version } : { id: newId() }) }),
     save: (s, f, { kind, ...d }) => ({ changes: saveRule(s.model, kind, { ...d, name: text(f, 'name'), amount: cents(f, 'amount'), frequency: f.get('frequency'), next: f.get('next'), endDate: f.get('endDate') || null, accountId: f.get('accountId'), categoryId: f.get('categoryId') || null, ...(kind === 'income' ? { userId: f.get('userId') || null } : { reserveId: f.get('reserveId') || null }) }), message: kind === 'income' ? 'Ingreso fijo guardado' : 'Gasto fijo guardado' })
+  },
+  /** Lo que suma la cifra de ingresos o de gastos de un mes. Al tocar uno se abre para verlo o cambiarlo. */
+  'month-moves': {
+    open(s, { type, index }) {
+      const p = s.model.periods[index], r = s.model.result(index), total = type === 'income' ? r.income : r.expense, list = s.movements(index).filter(t => t.type === type && t.status === 'posted').sort((a, b) => b.bankDate.localeCompare(a.bankDate) || b.updatedAt.localeCompare(a.updatedAt)), found = list.reduce((n, t) => n + (type === 'income' ? t.amount : -t.amount), 0), name = type === 'income' ? 'Ingresos' : 'Gastos';
+      return html`<h2 id="dlg-t">${name} de ${PERIOD(p)}</h2><p class="total listed"><span>${list.length === 1 ? '1 movimiento' : `${list.length} movimientos`}</span>${money(total)}</p>${found !== total && html`<p class="dim">La cifra es la que se guardó al cerrar el mes. Los movimientos han cambiado después.</p>`}
+        ${list.length ? html`<ul class="rows">${list.map(t => movementRow(s, t))}</ul>` : html`<p class="empty">${type === 'income' ? 'No hay ingresos cobrados' : 'No hay gastos pagados'} en este mes.</p>`}<div class="acts shut">${button('Cerrar', 'close')}</div>`;
+    },
+    draft: () => ({})
   },
   'new-jar': {
     open: () => html`<h2 id="dlg-t">Nuevo tarro</h2><div class="kinds">${[['reserve', 'Reserva', 'Para ir ahorrando: vacaciones, el coche, un seguro. Se llena cuando aportáis dinero.', 0.45, 'vacaciones'], ['budget', 'Presupuesto', 'Un límite para gastar al mes: comida, ocio, ropa. Empieza lleno y baja al gastar.', 0.8, 'super']].map(([act, name, what, level, symbol]) => button(html`${jar(66, 76, level, act === 'reserve' ? '#19c3b2' : '#8be28b', symbol)}<span><b>${name}</b><small class="dim">${what}</small></span>`, act, {}, 'kind'))}</div><div class="acts">${button('Cancelar', 'close')}</div>`,

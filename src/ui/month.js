@@ -39,7 +39,7 @@ export function shelves(s, i) {
     ${room === 'below' && create && html`<p class="below">${button('Nuevo tarro', 'new-jar')}</p>`}`;
 }
 
-const flow = r => { const m = Math.max(r.income, r.expense, 1), line = (name, v, color) => html`<div><div class="l"><span>${name}</span>${money(v)}</div><div class="bar"><i style="width:${Math.max(0, v) / m * 100}%;background:var(${color})"></i></div></div>`; return html`<div class="flow">${line('Ingresos', r.income, '--jade')}${line('Gastos', r.expense, '--red')}<p class="result"><span>Ahorro generado</span>${money(r.saving, r.saving < 0 ? 'neg' : 'pos')}</p></div>`; };
+const flow = r => { const m = Math.max(r.income, r.expense, 1), line = (name, type, v, color) => html`<button type="button" data-do="month-moves" data-kind="${type}" aria-haspopup="dialog"><span class="l"><span>${name}</span><span class="go">${money(v)}${icon('right')}</span></span><span class="bar"><i style="width:${Math.max(0, v) / m * 100}%;background:var(${color})"></i></span></button>`; return html`<div class="flow">${line('Ingresos', 'income', r.income, '--jade')}${line('Gastos', 'expense', r.expense, '--red')}<p class="result"><span>Ahorro generado</span>${money(r.saving, r.saving < 0 ? 'neg' : 'pos')}</p></div>`; };
 const empty = text => html`<p class="empty">${text}</p>`;
 
 function homePage(s, i) {

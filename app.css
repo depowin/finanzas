@@ -142,3 +142,8 @@ a.acc{text-decoration:none;color:inherit;touch-action:manipulation}.acc b,.acc s
 /* Tirar para actualizar */
 #pull{position:fixed;left:50%;top:-52px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--bg);color:var(--dim);border:2px solid var(--line);transform:translate(-50%,0);transition:transform .25s;z-index:3;pointer-events:none}#pull.moving{transition:none}#pull.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}#pull.busy .ic{animation:turn .8s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}.outside #pull{display:none}
 @media(prefers-reduced-motion:reduce){#pull{transition:none}#pull.busy .ic{animation:none}}
+
+/* Ingresos y gastos del mes */
+.flow button{display:block;width:100%;padding:4px 0;border:0;background:none;text-align:left;border-radius:10px}.flow .l{display:flex;justify-content:space-between;align-items:center}.flow .go{display:flex;align-items:center;gap:4px}.flow .go .ic{width:18px;height:18px;margin-right:-5px;color:var(--dim)}.flow button .bar{display:flex}
+.listed{margin-top:10px}.shut{position:sticky;bottom:calc(-24px - env(safe-area-inset-bottom,0px));background:var(--bg);margin:0 -20px -24px;padding:12px 20px 24px;border-top:1px solid var(--line)}
+@media(min-width:720px){.shut{bottom:-28px;margin:0 -28px -28px;padding:14px 28px 24px}}
