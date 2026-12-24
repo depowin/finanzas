@@ -1,0 +1,23 @@
+// Piezas que comparten las pantallas.
+import { html } from './html.js';
+import { icon, look, TINT } from './drawings.js';
+import { formatMoney } from '../domain/money.js';
+import { formatDate, shortDate } from '../domain/dates.js';
+
+const whole = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', useGrouping: 'always', maximumFractionDigits: 0 });
+export const euros = c => c % 100 ? formatMoney(c) : whole.format((c || 0) / 100).replace('-', '\u2212');
+export const money = (c, cls = '') => html`<span class="num ${cls}">${formatMoney(c)}</span>`;
+export const short = c => html`<span class="num">${euros(c)}</span>`;
+export const top = (title, sub, actions) => html`<div class="top"><div><h1>${title}</h1>${sub && html`<p class="dim">${sub}</p>`}</div><div class="acts">${actions}</div></div>`;
+export const sums = rows => html`<dl class="sums">${rows.map(([name, value, last]) => html`<div class="${last ? 'end' : ''}"><dt>${name}</dt><dd>${typeof value === 'number' ? formatMoney(value) : value}</dd></div>`)}</dl>`;
+export const head = (title, action) => html`<div class="head"><h2>${title}</h2>${action}</div>`;
+export const button = (label, act, data = {}, cls = 'btn') => html`<button type="button" class="${cls}" data-do="${act}" ${data.id ? html`data-id="${data.id}"` : ''} ${data.kind ? html`data-kind="${data.kind}"` : ''} ${data.aria ? html`aria-label="${data.aria}"` : ''}>${label}</button>`;
+export const edit = (act, id, name) => button('Editar', act, { id, aria: `Editar ${name}` }, 'link');
+export const PERIOD = p => `${p.name.toLowerCase()} ${p.label}`;
+
+export function movementRow(s, t) {
+  const category = s.category(t.categoryId), transfer = t.type === 'transfer', style = transfer ? { icon: 'interna', color: TINT.interna } : t.type === 'adjustment' ? { icon: 'configuracion', color: TINT.interna } : look(category?.name ?? (t.type === 'income' ? 'ingreso' : '')), date = t.bankDate || t.expectedDate || t.budgetDate;
+  const what = transfer ? s.transferText(t) : t.type === 'adjustment' ? 'Ajuste' : category?.name ?? 'Sin categoría', moved = t.bankDate && t.budgetDate !== t.bankDate, late = t.status !== 'posted' && date < s.model.today, paid = s.uses.has(t.id);
+  const body = html`<span class="tile" style="--t:${style.color}">${icon(style.icon)}</span><span class="what"><span>${t.description}</span><small class="dim">${shortDate(date)}, ${what}${moved ? `, cuenta para el ${formatDate(t.budgetDate)}` : ''} ${t.status !== 'posted' && html`<span class="tag wait">${late ? 'Atrasado' : 'Pendiente'}</span>`}${paid && html`<span class="tag res">Con reserva</span>`}</small></span>${transfer ? money(Math.abs(t.amount), 'dim') : html`<span class="num ${t.amount > 0 ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${formatMoney(t.amount)}</span>`}`;
+  return html`<li class="mov">${s.canEdit ? html`<button type="button" data-do="movement" data-id="${t.id}" aria-haspopup="dialog">${body}</button>` : html`<div>${body}</div>`}</li>`;
+}

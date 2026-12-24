@@ -1,0 +1,33 @@
+// Previsión del dinero total al final de cada mes, a partir de lo que se repite, los presupuestos y los movimientos previstos.
+import { addDays, addMonths, MONTHS } from './dates.js';
+import { dates, occurrences } from './recurrence.js';
+import { sum } from './ledger.js';
+
+/**
+ * Cada categoría con presupuesto cuenta por el mayor de dos importes: el presupuesto o sus gastos fijos. Así no se suma dos veces.
+ * extra: gasto de prueba { month: mes en que termina el periodo (AAAA-MM), amount }.
+ */
+export function forecast(data, current, period, { months = 9, extra = null } = {}) {
+  const limits = new Map(data.budgets.filter(b => !b.periodId).map(b => [b.categoryId, b.amount]));
+  // Un pago cubierto por su reserva también sale del banco: aquí cuenta entero.
+  const left = sum(current.budgets, b => Math.max(0, b.left)), dueExpense = -sum(current.due.filter(t => t.type === 'expense'), t => t.amount);
+  const planned = data.transactions.filter(t => t.status !== 'posted' && t.type !== 'transfer');
+  let used = false; const testCost = to => { if (used || extra?.month !== to.slice(0, 7)) return 0; used = true; return extra.amount; };
+  let end = current.total + current.expected - dueExpense - left - testCost(period.to), from = addDays(period.to, 1);
+  const out = [{ key: period.to.slice(0, 7), name: period.name, end }];
+  for (let i = 0; i < months; i++) {
+    const to = addDays(addMonths(from, 1, +period.from.slice(8)), -1), items = [...occurrences(data, from, to), ...planned.filter(t => t.budgetDate >= from && t.budgetDate <= to)];
+    const fixed = new Map(); for (const t of items) if (t.type === 'expense') fixed.set(t.categoryId, (fixed.get(t.categoryId) || 0) - t.amount);
+    const cats = new Set([...fixed.keys(), ...limits.keys()]), cost = sum([...cats], c => Math.max(fixed.get(c) || 0, limits.get(c) || 0));
+    end += sum(items.filter(t => t.type !== 'expense'), t => t.amount) - cost - testCost(to);
+    out.push({ key: to.slice(0, 7), name: MONTHS[to.slice(5, 7) - 1], end }); from = addDays(to, 1);
+  }
+  return out;
+}
+/** Lo que habría en una reserva al llegar su fecha si se mantiene la aportación mensual. */
+export function reserveOutlook(r, today) {
+  if (!r.targetAmount) return null;
+  if (!r.targetDate) return { missing: Math.max(0, r.targetAmount - r.now) };
+  const times = r.targetDate > today ? dates({ anchor: addMonths(today, 1), frequency: 'monthly' }, today, r.targetDate).length : 0;
+  return { missing: Math.max(0, r.targetAmount - r.now - (r.monthlyAmount || 0) * times) };
+}

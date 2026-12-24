@@ -11,12 +11,14 @@ export class DataProvider {
 
   /** Registros vigentes de una tabla. */
   list(table) { return [...this.state[table].current.values()].filter(r => !r.deleted); }
+  /** Registros borrados. */
+  discarded(table) { return [...this.state[table].current.values()].filter(r => r.deleted); }
   get(table, id) { const r = this.state[table].current.get(id); return r && !r.deleted ? r : null; }
   conflicts() { return Object.entries(this.state).flatMap(([table, s]) => s.conflicts.map(c => ({ table, ...c }))); }
 
   /**
    * Guarda varios cambios juntos, o ninguno.
-   * Cada cambio: { table, op: 'create' | 'update' | 'delete', record }. Para modificar o borrar, record lleva la versión que la persona vio.
+   * Cada cambio: { table, op: 'create' | 'update' | 'delete' | 'discard', record }. discard anota algo que no va a ocurrir: nace borrado. Para modificar o borrar, record lleva la versión que la persona vio.
    */
   async commit(changes) {
     const commitId = newId(), stamp = { updatedAt: this.now().toISOString(), updatedBy: this.author, commitId }, rows = [], touched = new Map();
@@ -25,12 +27,14 @@ export class DataProvider {
       const id = record.id || newId(), old = this.state[table].current.get(id);
       if (touched.has(id)) throw new InvalidDataError('Un registro aparece dos veces en el mismo guardado.');
       let row;
-      if (op === 'create') {
+      if (op === 'create' || op === 'discard') {
         const data = validate(table, record);
         // Reintentar un alta que sí llegó a guardarse no la duplica.
         if (old) { if (!old.deleted && Object.keys(data).every(k => old[k] === data[k])) { touched.set(id, { table, row: old }); continue; } throw new ConflictError('Ese registro ya existe.'); }
-        row = { id, version: 1, deleted: false, ...stamp, ...data };
+        row = { id, version: 1, deleted: op === 'discard', ...stamp, ...data };
       } else {
+        // Lo mismo al repetir un cambio o un borrado que ya se guardó.
+        if (old?.version === record.version + 1 && old.updatedBy === this.author && (op === 'delete' ? old.deleted : !old.deleted && Object.entries(validate(table, { ...old, ...record })).every(([k, v]) => old[k] === v))) { touched.set(id, { table, row: old }); continue; }
         if (!old || old.deleted) throw new ConflictError('Otra persona borró este registro.');
         if (record.version !== old.version) throw new ConflictError('Otra persona cambió este registro mientras lo editabas.');
         row = { ...old, ...(op === 'delete' ? {} : validate(table, { ...old, ...record })), id, version: old.version + 1, deleted: op === 'delete', ...stamp };
@@ -68,8 +72,11 @@ export class DataProvider {
   saveTransaction(t) { return this.save('Transactions', t); }
   updateTransaction(t) { return this.save('Transactions', t); }
   deleteTransaction(t) { return this.remove('Transactions', t); }
-  /** Guarda a la vez la foto del cierre y el estado del periodo. Los importes los calcula el dominio (etapa 4). */
-  closePeriod(period, closure) { return this.commit([{ table: 'PeriodClosures', op: 'create', record: { ...closure, periodId: period.id } }, { table: 'FinancialPeriods', op: 'update', record: { ...period, status: 'closed' } }]); }
+  /** Guarda a la vez la foto del cierre y el estado del periodo. Un periodo reabierto conserva su cierre anterior en el historial. */
+  closePeriod(period, closure) {
+    const known = period.version ? this.list('PeriodClosures').find(c => c.periodId === period.id) : null;
+    return this.commit([{ table: 'FinancialPeriods', op: period.version ? 'update' : 'create', record: { ...period, status: 'closed' } }, { table: 'PeriodClosures', op: known ? 'update' : 'create', record: { reason: null, ...closure, periodId: period.id, ...(known ? { id: known.id, version: known.version } : {}) } }]);
+  }
 
   /** Copia completa, con historial. Sirve de copia de seguridad y de archivo de migración. */
   exportAll() { return { format: 'finanzas', schemaVersion: SCHEMA_VERSION, exportedAt: this.now().toISOString(), tables: structuredClone(this.rows) }; }

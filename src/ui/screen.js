@@ -1,0 +1,30 @@
+// Reúne lo que necesitan las pantallas: datos del modelo, nombres y lo que la persona tiene abierto.
+import { forecast } from '../domain/forecast.js';
+import { chart } from './chart.js';
+import { notices } from './views.js';
+
+const PAST = 6, FUTURE = 8;
+export function screen({ provider, user, model, memory }) {
+  const { data } = model, byName = (a, b) => a.name.localeCompare(b.name, 'es'), categories = new Map(data.categories.map(c => [c.id, c])), names = new Map(data.accounts.map(a => [a.id, a.name])), users = provider.list('Users').sort(byName), current = model.result(model.current), now = model.periods[model.current];
+  // Una transferencia son dos filas; en pantalla es una sola.
+  const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
+  const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
+  let base = null, tried = null; const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const s = {
+    ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: model.accounts.slice().sort(byName), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
+    driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
+    uses: new Map(data.reserveMovements.filter(m => m.kind === 'use').map(m => [m.transactionId, m.reserveId])),
+    category: id => categories.get(id), person: email => users.find(u => u.email === email)?.name ?? email,
+    transferText: t => { const p = pairs.get(t.transferId) ?? [t], out = p.find(x => x.amount < 0), into = p.find(x => x.amount > 0); return `de ${names.get(out?.accountId) ?? 'otra cuenta'} a ${names.get(into?.accountId) ?? 'otra cuenta'}`; },
+    movements: i => { const p = model.periods[i]; return visible.filter(t => t.budgetDate >= p.from && t.budgetDate <= p.to); },
+    later: () => visible.filter(t => t.budgetDate > now.to).sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
+    transfers: () => visible.filter(t => t.transferId).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),
+    find: id => visible.find(t => t.id === id) ?? current.due.find(t => t.id === id),
+    points: () => [...model.periods.slice(Math.max(0, model.current - PAST), model.current).map((p, k) => ({ name: p.name, end: model.result(Math.max(0, model.current - PAST) + k).total, past: true })), ...shown().slice(0, FUTURE + 1)],
+    get futures() { return usual(); },
+    get effect() { return memory.extra ? shown().find(p => p.key === memory.extra.month) : null; }
+  };
+  // memory cambia sin recalcular el modelo (abrir un tarro, filtrar, buscar).
+  for (const k of Object.keys(memory)) Object.defineProperty(s, k, { get: () => memory[k] });
+  s.notices = notices(s); return s;
+}

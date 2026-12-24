@@ -24,7 +24,7 @@ export const TABLES = {
   Transactions: {
     accountId: req(ref('Accounts')), bankDate: date, budgetDate: req(date), expectedDate: date, description: req(text(300)), amount: req(money),
     type: req(oneOf('income', 'expense', 'transfer', 'adjustment')), status: req(oneOf('planned', 'pending', 'posted')), categoryId: ref('Categories'), merchant: text(120), notes: text(1000),
-    transferId: text(15), reserveId: ref('Reserves'), incomeRuleId: ref('IncomeRules'), recurringExpenseId: ref('RecurringExpenses'), importBatchId: ref('ImportBatches')
+    transferId: text(15), incomeRuleId: ref('IncomeRules'), recurringExpenseId: ref('RecurringExpenses'), importBatchId: ref('ImportBatches')
   },
   Budgets: { categoryId: req(ref('Categories')), periodId: ref('FinancialPeriods'), amount: req(money) },
   PeriodClosures: { periodId: req(ref('FinancialPeriods')), openingBalance: req(money), income: req(money), expenses: req(money), adjustments: req(money), saving: req(money), shift: req(money), closingBalance: req(money), reserves: req(money), available: req(money), detail: json, fingerprint: req(text(64)), reason: text(500) },

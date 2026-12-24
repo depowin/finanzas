@@ -96,3 +96,19 @@ dialog form{display:grid;gap:16px;margin-top:18px}.pair{display:grid;grid-templa
 .check{display:flex;align-items:center;gap:12px;min-height:44px}#auth p{margin-top:10px}#auth .acts{margin-top:18px}p:empty{display:none}
 @media(min-width:720px){.jars{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-inline:0;padding-inline:0}}
 @media(min-width:960px){.outside #app{display:block}.outside .rail{position:static;height:auto;flex-direction:row;background:none;padding:20px 32px}.outside .rail #mode{margin-left:auto}#refresh{margin:0;order:1}}
+
+/* Núcleo financiero */
+#tabs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}[hidden]{display:none!important}
+#main:not([data-v=inicio]) .sheet>#pager{margin-inline:-16px}.lead{margin:6px 0 14px}.note-line{margin-top:14px}.block{margin-bottom:32px}.first{font-weight:500;padding-top:26px}.side .note-line{background:var(--soft);border-radius:14px;padding:12px 16px}
+.mov button,.mov>div{display:grid;grid-template-columns:auto 1fr auto;gap:2px 14px;align-items:center;width:100%;min-height:44px;padding:0;border:0;background:none;text-align:left}.rows>.mov{display:block}.what{overflow-wrap:anywhere}.what>span{display:block}.what small{display:block;line-height:1.45}
+.rows>.two{grid-template-columns:1fr auto}.buds button,.buds li>div{display:grid;justify-items:center;align-content:start;width:100%;padding:0 6px;border:0;background:none;line-height:1.3;position:relative;font-size:15px;border-radius:12px}.bn{padding-top:19px;font-weight:600;font-size:16px;overflow-wrap:anywhere}
+.acc{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 14px;padding:16px 18px}.acc h3{overflow-wrap:anywhere}.act{grid-column:1/-1;display:flex;gap:22px}.acc .num{font-size:21px}.act .link{min-height:44px}.head .link{min-height:44px}.eq h2+.sums{margin-top:10px}
+.spend{display:grid;gap:12px;margin-top:14px}.spend .head{margin-bottom:4px}.sim{display:grid;gap:14px;margin-top:20px}.pickm{max-width:340px}.cats{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}.cats .btn{font-weight:500;padding:0 14px}
+.menu{margin:0}.menu li{padding:0;display:block}.menu li:first-child{border-top:0}.menu a{display:flex;gap:14px;align-items:center;min-height:62px;font-weight:600;text-decoration:none}
+.undo{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--line);min-height:44px}.recent{margin:20px 0 6px}
+.seg.two{grid-template-columns:1fr 1fr}dialog .seg{margin:0}.seg label{display:grid;place-items:center;min-height:44px;border-radius:9px;cursor:pointer;position:relative;text-align:center}.seg input{position:absolute;inset:0;width:100%;height:100%;min-height:0;opacity:0;cursor:pointer;margin:0}.seg label:has(:checked){background:var(--ink);color:var(--bg)}.seg label:has(:focus-visible){outline:3px solid var(--jade-t);outline-offset:2px}.seg label:has(:disabled){opacity:.4}
+summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer;color:var(--jade-t)}summary::before{content:'+';width:20px;font-size:20px}[open]>summary::before{content:'\2212'}.more{display:grid;gap:16px;padding-top:8px}dialog .sums{margin:0}
+@media(min-width:960px){#main:not([data-v=inicio]) .sheet>#pager{margin-inline:0}}
+#toast{pointer-events:none;z-index:3}
+@media(max-width:959px){html{scroll-padding-bottom:84px}}
+.eq>p+.btn{margin-top:10px}.buds+.lead{margin-top:22px}

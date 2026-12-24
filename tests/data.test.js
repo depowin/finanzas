@@ -81,3 +81,10 @@ test('el cierre y el estado del periodo se guardan juntos', async () => {
   const p = new MemoryProvider(), per = await p.save('FinancialPeriods', { name: 'Marzo', startDate: '2027-03-01', endDate: '2027-03-31', status: 'open' });
   await p.closePeriod(per, { openingBalance: 1, income: 2, expenses: 1, adjustments: 0, saving: 1, shift: 0, closingBalance: 2, reserves: 0, available: 1, fingerprint: 'x' }); assert.equal(p.getPeriods()[0].status, 'closed'); assert.equal(p.list('PeriodClosures').length, 1);
 });
+test('repetir un cambio que sí se guardó no da error ni duplica', async () => {
+  const p = new MemoryProvider({ author: 'alba@example.com' }); await p.seed(); const c = p.list('Categories')[0], edit = [{ table: 'Categories', op: 'update', record: { ...c, name: 'Otra' } }]; await p.commit(edit); await p.commit(edit); assert.equal(p.get('Categories', c.id).version, 2); assert.equal(p.conflicts().length, 0);
+  await assert.rejects(p.commit([{ table: 'Categories', op: 'update', record: { ...c, name: 'Distinta' } }]), /Otra persona/);
+});
+test('la app sin conexión incluye todos los archivos de código', async () => {
+  const { readFile, readdir } = await import('node:fs/promises'), sw = await readFile(new URL('../sw.js', import.meta.url), 'utf8'); for (const f of await readdir(new URL('../src/', import.meta.url), { recursive: true })) if (f.endsWith('.js')) assert.ok(sw.includes(`'src/${f}'`), f);
+});

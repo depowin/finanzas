@@ -120,7 +120,6 @@ Columnas de control en todas las hojas: `id`, `version`, `deleted`, `updatedAt`,
 - `merchant`: texto
 - `notes`: texto
 - `transferId`: texto
-- `reserveId`: → Reserves
 - `incomeRuleId`: → IncomeRules
 - `recurringExpenseId`: → RecurringExpenses
 - `importBatchId`: → ImportBatches
