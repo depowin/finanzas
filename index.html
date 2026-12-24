@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; font-src 'self'; img-src 'self' data: https://*.gstatic.com https://*.googleusercontent.com; connect-src 'self' https://accounts.google.com https://apis.google.com https://www.googleapis.com https://sheets.googleapis.com; frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://content.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Remanso, finanzas familiares</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="description" content="App privada de finanzas familiares">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffd23f"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#241b4d">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="assets/icon.svg"><link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="app.css"><script type="module" src="src/app.js"></script>
+</head><body class="outside">
+<div id="app">
+  <header class="rail"><a class="brand" href="#inicio"><img src="assets/icon.svg" width="34" height="34" alt="">Remanso</a><nav id="nav" aria-label="Secciones"></nav><button id="refresh" class="round" type="button" data-do="refresh" aria-label="Actualizar datos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button><button id="mode" type="button"></button></header>
+  <main id="main" tabindex="-1"></main>
+</div>
+<nav id="tabs" aria-label="Secciones principales"></nav>
+<dialog id="dlg" aria-labelledby="dlg-t"></dialog><dialog id="auth" aria-labelledby="auth-t"></dialog><div id="toast" role="status"></div>
+<noscript>Esta app necesita JavaScript.</noscript>
+</body></html>

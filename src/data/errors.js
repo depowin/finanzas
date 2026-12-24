@@ -1,0 +1,11 @@
+export class AppError extends Error { constructor(message, options) { super(message, options); this.name = this.constructor.name; } }
+/** La sesión de Google no existe o ha caducado: hay que volver a tocar «Continuar». */
+export class SessionError extends AppError {}
+/** Google no da acceso al documento a esta cuenta, o el documento ya no existe. */
+export class AccessError extends AppError {}
+/** Otra persona cambió el mismo registro. */
+export class ConflictError extends AppError {}
+/** Un dato no cumple el modelo. */
+export class InvalidDataError extends AppError {}
+/** No hay red o Google no responde. */
+export class NetworkError extends AppError {}

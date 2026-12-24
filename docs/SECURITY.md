@@ -1,0 +1,40 @@
+# Seguridad
+
+## La barrera real
+
+Google decide quién lee y escribe, según con quién se haya compartido el documento en Drive. La app no comprueba correos ni oculta datos: sin permiso, Google no los entrega. Conocer el identificador del documento o el enlace de invitación no da acceso.
+
+## Permiso solicitado
+
+Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para crear el documento, leerlo, añadir filas y saber qué cuenta ha entrado. No da acceso al resto de Drive, a Gmail ni a contactos.
+
+## Qué se guarda en el dispositivo
+
+| Dato | Dónde |
+| --- | --- |
+| Token de Google | Solo en una variable; desaparece al recargar o salir |
+| Datos financieros | Solo en memoria |
+| Identificador del documento y modo claro u oscuro | `localStorage`; no son sensibles |
+| Código de la app | Caché del navegador, para abrir sin conexión |
+
+## Medidas en el código
+
+- Todo texto se escapa antes de mostrarse (`src/ui/html.js`) y una política CSP limita de dónde se carga código.
+- Los textos se guardan como texto; Google nunca los interpreta como fórmula.
+- La app no usa analítica ni escribe datos en la consola. El único código externo es el de Google.
+- No funciona dentro de un marco de otra web.
+- `tests/privacy.test.js` falla si aparece un correo, un token o un secreto en el repositorio.
+
+## Riesgos que quedan
+
+- **Quien pueda cambiar este repositorio puede cambiar la app** y leer los datos de quien entre. Activa la verificación en dos pasos en GitHub y no des acceso de escritura a nadie más.
+- **Origen compartido.** Las demás páginas de `depowin.github.io` comparten origen con esta. Un fallo en una de ellas podría afectar a la app. Antes de usar datos reales hay que decidir si se separa en su propia dirección.
+- La copia de seguridad descargada no va cifrada.
+- Un editor puede cambiar la hoja a mano. La app avisa de las filas que no entiende; Google conserva el historial.
+
+## Procedimientos
+
+- **Retirar a una persona:** quita su acceso en Drive. Conserva lo que ya hubiera descargado.
+- **Móvil perdido:** cierra la sesión de ese dispositivo desde la cuenta de Google.
+- **Sospecha sobre la app:** «Desvincular» en Configuración, o retirar el permiso en la cuenta de Google.
+- **Secreto subido por error:** anúlalo en su origen. Borrarlo del repositorio no basta, porque queda en el historial.

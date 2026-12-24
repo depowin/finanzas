@@ -1,0 +1,181 @@
+# Modelo de datos
+
+Un documento de Google Sheets con una hoja por tabla. La definición que usa la app está en `src/data/schema.js`.
+
+## Reglas
+
+- **Identificador:** 15 caracteres aleatorios `[a-z0-9]`, independiente de la fila y válido en PocketBase.
+- **Importes:** enteros en céntimos. **Fechas:** texto `AAAA-MM-DD`.
+- **Nada se sobrescribe.** Cada cambio añade una fila con el mismo `id` y la `version` siguiente. Vale la versión más alta; borrar añade una con `deleted`.
+- **Todo o nada.** Los cambios relacionados viajan en una sola petición con el mismo `commitId`, y la app relee para confirmarlo.
+- **Conflictos.** Dos filas con igual `id` y `version` y distinto `commitId` son dos ediciones a la vez. La app conserva ambas y pide elegir.
+- El orden de las filas no importa. Las columnas se buscan por su nombre.
+- No se puede borrar un registro que otro usa.
+
+Columnas de control en todas las hojas: `id`, `version`, `deleted`, `updatedAt`, `updatedBy`, `commitId`.
+
+## Tablas
+
+\* obligatorio. → relación con otra tabla.
+
+### Config
+
+- `key`\*: texto
+- `value`: texto
+
+### Users
+
+- `name`\*: texto
+- `email`\*: texto
+
+### Accounts
+
+- `name`\*: texto
+- `type`\*: `bank`, `savings`, `cash`, `investment`, `other`
+- `openingBalance`\*: céntimos
+- `openingDate`\*: fecha
+- `currency`\*: `EUR`
+- `liquid`\*: sí/no
+- `status`\*: `active`, `closed`
+
+### Categories
+
+- `name`\*: texto
+- `kind`\*: `income`, `expense`
+- `group`: texto
+- `parentId`: → Categories
+
+### FinancialPeriods
+
+- `name`\*: texto
+- `startDate`\*: fecha
+- `endDate`\*: fecha
+- `status`\*: `open`, `closed`
+
+### Goals
+
+- `name`\*: texto
+- `amount`\*: céntimos
+- `dueDate`: fecha
+
+### Reserves
+
+- `name`\*: texto
+- `targetAmount`: céntimos
+- `targetDate`: fecha
+- `monthlyAmount`: céntimos
+- `goalId`: → Goals
+- `status`\*: `active`, `closed`
+
+### IncomeRules
+
+- `name`\*: texto
+- `userId`: → Users
+- `amount`\*: céntimos
+- `frequency`\*: `weekly`, `monthly`, `bimonthly`, `quarterly`, `halfyearly`, `yearly`
+- `day`: entero
+- `accountId`\*: → Accounts
+- `categoryId`: → Categories
+- `startDate`\*: fecha
+- `endDate`: fecha
+
+### RecurringExpenses
+
+- `name`\*: texto
+- `amount`\*: céntimos
+- `frequency`\*: `weekly`, `monthly`, `bimonthly`, `quarterly`, `halfyearly`, `yearly`
+- `nextDate`\*: fecha
+- `accountId`\*: → Accounts
+- `categoryId`: → Categories
+- `reserveId`: → Reserves
+- `startDate`\*: fecha
+- `endDate`: fecha
+
+### ImportProfiles
+
+- `name`\*: texto
+- `accountId`: → Accounts
+- `format`\*: `csv`, `pdf`, `xlsx`
+- `settings`: JSON
+
+### ImportBatches
+
+- `profileId`: → ImportProfiles
+- `fileName`: texto
+- `importedAt`\*: fecha
+- `accepted`\*: entero
+- `rejected`\*: entero
+
+### Transactions
+
+- `accountId`\*: → Accounts
+- `bankDate`: fecha
+- `budgetDate`\*: fecha
+- `expectedDate`: fecha
+- `description`\*: texto
+- `amount`\*: céntimos
+- `type`\*: `income`, `expense`, `transfer`, `adjustment`
+- `status`\*: `planned`, `pending`, `posted`
+- `categoryId`: → Categories
+- `merchant`: texto
+- `notes`: texto
+- `transferId`: texto
+- `reserveId`: → Reserves
+- `incomeRuleId`: → IncomeRules
+- `recurringExpenseId`: → RecurringExpenses
+- `importBatchId`: → ImportBatches
+
+### Budgets
+
+- `categoryId`\*: → Categories
+- `periodId`: → FinancialPeriods
+- `amount`\*: céntimos
+
+### PeriodClosures
+
+- `periodId`\*: → FinancialPeriods
+- `openingBalance`\*: céntimos
+- `income`\*: céntimos
+- `expenses`\*: céntimos
+- `adjustments`\*: céntimos
+- `saving`\*: céntimos
+- `shift`\*: céntimos
+- `closingBalance`\*: céntimos
+- `reserves`\*: céntimos
+- `available`\*: céntimos
+- `detail`: JSON
+- `fingerprint`\*: texto
+- `reason`: texto
+
+### Forecasts
+
+- `periodId`: → FinancialPeriods
+- `categoryId`: → Categories
+- `amount`\*: céntimos
+- `note`: texto
+
+### ReserveMovements
+
+- `reserveId`: → Reserves
+- `date`\*: fecha
+- `amount`\*: céntimos
+- `kind`\*: `contribution`, `release`, `use`, `savingsTransfer`
+- `source`\*: `period`, `savings`
+- `transactionId`: → Transactions
+- `note`: texto
+
+### BalanceChecks
+
+- `accountId`\*: → Accounts
+- `date`\*: fecha
+- `balance`\*: céntimos
+
+### CategoryRules
+
+- `pattern`\*: texto
+- `categoryId`\*: → Categories
+- `priority`: entero
+
+## Migración a PocketBase
+
+«Descargar copia» genera un JSON con todas las filas y su historial. Cada tabla pasa a ser una colección, con la última versión de cada registro y su `id` original. Solo hay que escribir otro proveedor con `load`, `write` y `getCapabilities`.
