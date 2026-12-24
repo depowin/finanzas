@@ -9,10 +9,10 @@ El código está en `src/domain` y no conoce ni las pantallas ni Google. Todo so
 | Parte | Cómo se calcula |
 | --- | --- |
 | Dinero total | Saldos iniciales más todos los movimientos contabilizados hasta hoy, en todas las cuentas |
-| Ahorro acumulado | Lo generado en periodos anteriores, menos lo que había en reservas al empezar, lo aportado a reservas desde el ahorro y lo traído al mes |
+| Ahorro acumulado | Lo generado en periodos anteriores, más los cambios de valor del periodo, menos lo que había en reservas al empezar, lo aportado a reservas desde el ahorro y lo traído al mes |
 | Reservas | Aportaciones, menos lo sacado y lo gastado con ellas |
 | Comprometido | Gastos pendientes hasta el fin del periodo, atrasos incluidos, menos la parte que pagará su reserva |
-| Disponible hoy | Ingresos cobrados − gastos pagados + ajustes − aportado a reservas con dinero del mes + pagado con reservas + ahorro traído al mes − comprometido |
+| Disponible hoy | Ingresos cobrados − gastos pagados + ajustes (sin los cambios de valor) − aportado a reservas con dinero del mes + pagado con reservas + ahorro traído al mes − comprometido |
 | Desfase | Lo ya cobrado o pagado que pertenece a un periodo posterior, menos lo de este periodo que el banco registró después |
 
 El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con ahorro.
@@ -26,6 +26,7 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
 - **Transferencia entre cuentas propias:** dos filas con el mismo `transferId`. Nunca es ingreso ni gasto. Si solo ha llegado una parte, el resto aparece «en camino».
 - **Devolución:** gasto con signo positivo. Reduce el gasto de su categoría.
 - **Ajuste:** diferencia entre el saldo real y el calculado. Cambia el dinero disponible, pero no los ingresos, los gastos ni el ahorro generado.
+- **Cambio de valor:** el ajuste de una cuenta de inversión, o el dinero que llega de una cuenta propia que la app aún no llevaba. Va al ahorro acumulado y nunca a «Disponible hoy».
 - **Inversiones y otras posiciones** suman al total y se indican aparte como no disponibles al momento.
 
 ## Lo que se repite

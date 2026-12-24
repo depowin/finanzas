@@ -20,7 +20,7 @@ import { PAGES, freeLevel } from './ui/month.js';
 import { FORMS, categoryChoices, periodChoices } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
-import { choose, chooseAccount, chooseInvestment, columnsFrom, profileOf, savedFormats, startImport } from './ui/import.js';
+import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, savedFormats, startImport } from './ui/import.js';
 import { readFile, useColumns } from './import/read.js';
 import { importChanges, undoImport } from './usecases/importing.js';
 import { buildBook, suggest } from './import/classify.js';
@@ -188,7 +188,7 @@ async function saveImport() {
   const { imp } = memory, shown = imp.count; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
   if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
-    sent = imp.sent = importChanges(s.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp) });
+    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: imp.begin?.changes });
   }
   const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), sent.count === 1 ? '1 movimiento guardado' : `${sent.count} movimientos guardados`, true);
   Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0) setPagerIndex(i); location.hash = 'movimientos';
@@ -209,8 +209,13 @@ document.addEventListener('change', e => {
   const t = e.target, f = t.form, { imp } = memory;
   if (t.id === 'import-file') { const file = t.files[0]; t.value = ''; return file && openFile(file); }
   if (t.dataset.scan) { const file = t.files[0]; t.value = ''; return file && scan(file); }
-  if (t.id === 'import-account') { imp.accountId = t.value; imp.choices = new Map(); imp.unsorted = null; chooseInvestment(s, imp); return review('#import-account'); }
-  if (t.id === 'import-invest') { imp.investmentId = t.value; imp.unsorted = null; return review('#import-invest'); }
+  if (t.id === 'import-account') { imp.accountId = t.value; imp.choices = new Map(); imp.unsorted = null; imp.start = notMoved(); chooseInvestment(s, imp); return review('#import-account'); }
+  if (t.id === 'import-invest') { imp.investmentId = t.value; imp.unsorted = null; imp.start.worth = null; return review('#import-invest'); }
+  if (t.id === 'import-start' || t.id === 'import-day') {
+    const other = t.id === 'import-day' || t.value === 'other', date = t.value === 'other' ? '' : t.value; if (other && date && !t.validity.valid) return say(`Elige un día entre el ${formatDate(t.min)} y el ${formatDate(t.max)}`);
+    Object.assign(imp, { start: { ...notMoved(), date, other }, unsorted: null }); return review(`#${t.id}`);
+  }
+  if (t.id === 'import-cash' || t.id === 'import-worth') { const cents = t.value.trim() ? parseMoney(t.value) : null; if (cents === null && t.value.trim()) return say('Escribe el importe como 1234,56'); imp.start[t.id.slice(7)] = cents; return review(`#${t.id}`); }
   if (t.id === 'import-sure') { imp.sure = t.checked; return review('#import-sure'); }
   if (t.dataset.on) { const n = +t.dataset.on; imp.choices.set(n, { ...imp.choices.get(n), on: t.checked }); return review(`[data-on="${n}"]`); }
   if (t.dataset.what) { const n = +t.dataset.what, more = choose(imp, n, t.value); review(`[data-what="${n}"]`); return more && say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); }

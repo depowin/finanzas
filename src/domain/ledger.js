@@ -26,6 +26,8 @@ export function computePeriod(data, period, today) {
   // Desfase: lo ya cobrado o pagado de periodos posteriores, menos lo que es de este y llegó al banco después.
   const shift = sum(later, t => t.amount) - sum([...now, ...before].filter(t => t.bankDate > date), t => t.amount);
   const income = sum(now.filter(t => t.type === 'income'), t => t.amount), expense = 0 - sum(now.filter(t => t.type === 'expense'), t => t.amount), adjustments = sum(now.filter(t => t.type === 'adjustment'), t => t.amount);
+  // Lo que suben o bajan las inversiones, y lo que llega de una cuenta vuestra que la app aún no llevaba, es ahorro: no se puede gastar este mes.
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)), kept = sum(now.filter(t => t.type === 'adjustment' && (t.importBatchId || investments.has(t.accountId))), t => t.amount);
 
   // Reservas. Un uso pertenece a la fecha presupuestaria de su gasto y solo cuenta cuando el gasto está pagado.
   const plain = reserveMovements.filter(m => m.kind === 'contribution' || m.kind === 'release'), signed = m => m.kind === 'contribution' ? m.amount : -m.amount, inside = d => d >= from && d <= to;
@@ -51,14 +53,14 @@ export function computePeriod(data, period, today) {
   }
   const committed = sum(due.filter(t => t.type === 'expense'), t => -t.amount - t.covered), expected = sum(due.filter(t => t.type !== 'expense'), t => t.amount);
 
-  const openingSavings = base + sum(before, t => t.amount), saved = openingSavings - reservesOpen - resFromSavings - savingsTransfer;
-  const available = income - expense + adjustments - resFromPeriod + resUsed + savingsTransfer - committed;
+  const openingSavings = base + sum(before, t => t.amount), saved = openingSavings + kept - reservesOpen - resFromSavings - savingsTransfer;
+  const available = income - expense + adjustments - kept - resFromPeriod + resUsed + savingsTransfer - committed;
 
   const spentIn = cat => 0 - sum(now.filter(t => t.type === 'expense' && t.categoryId === cat), t => t.amount + (useOf.get(t.id) || 0)), waitIn = cat => sum(due.filter(t => t.type === 'expense' && t.categoryId === cat), t => -t.amount - t.covered);
   const limits = new Map(); for (const b of data.budgets) if (!b.periodId) limits.set(b.categoryId, b); for (const b of data.budgets) if (b.periodId && b.periodId === period.row?.id) limits.set(b.categoryId, b);
   const budgets = [...limits.values()].map(b => { const spent = spentIn(b.categoryId), wait = waitIn(b.categoryId); return { categoryId: b.categoryId, limit: b.amount, spent, wait, left: b.amount - spent - wait }; });
   const spending = [...new Set(now.filter(t => t.type === 'expense').map(t => t.categoryId))].map(categoryId => ({ categoryId, amount: -sum(now.filter(t => t.type === 'expense' && t.categoryId === categoryId), t => t.amount) })).sort((a, b) => b.amount - a.amount);
 
-  return { date, accounts, total, transit, illiquid: sum(accounts.filter(a => !a.liquid), a => a.balance), income, expense, adjustments, saving: income - expense, reserves: reserveRows, reservesOpen, reserved, resFromPeriod, resFromSavings, resUsed, savingsTransfer, due, committed, expected, openingSavings, saved, available, projected: available + expected, shift, budgets, spending,
+  return { date, accounts, total, transit, illiquid: sum(accounts.filter(a => !a.liquid), a => a.balance), income, expense, adjustments, kept, saving: income - expense, reserves: reserveRows, reservesOpen, reserved, resFromPeriod, resFromSavings, resUsed, savingsTransfer, due, committed, expected, openingSavings, saved, available, projected: available + expected, shift, budgets, spending,
     ok: total === saved + reserved + committed + available + shift };
 }

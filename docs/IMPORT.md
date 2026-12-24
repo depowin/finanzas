@@ -22,11 +22,22 @@ Todo se lee en el dispositivo. El archivo y la foto no se envían ni se guardan;
 | Prevista con otro importe | Solo si coincide quien cobra o, a 5 días o menos, la categoría |
 | Mismo importe con signo contrario en otra cuenta propia, a 5 días o menos y desde 10 € | Transferencia entre cuentas propias |
 | Compra o venta de valores | Transferencia con la cuenta de inversión |
-| Anterior al saldo inicial, con fecha futura, en otra moneda o sin efecto en el dinero | No se importa y se dice por qué |
+| Anterior al saldo inicial | Queda fuera, salvo que se traiga el historial |
+| De una cuenta propia que empieza después de esa fecha | Se anota solo aquí y cuenta como ahorro: su saldo inicial ya incluía ese dinero. Al traer el historial de la otra cuenta, las dos mitades se unen |
+| Con fecha futura, en otra moneda o sin efecto en el dinero | No se importa y se dice por qué |
 | De un mes cerrado | Desmarcada. Si se marca, cuenta para el primer mes abierto |
 | Cualquier otra | Nueva |
 
 La persona puede deshacer cualquier emparejamiento con «No es el mismo» o indicar uno que la app no vio.
+
+## Traer el historial
+
+Cada cuenta empieza el día de su saldo inicial. Si el extracto trae movimientos anteriores, la pantalla de revisión permite empezar antes (`src/usecases/starting.js`):
+
+- **Saldo de aquel día.** Si el extracto trae saldo y cuadra, manda el del banco. Si no, es el saldo inicial que había menos los movimientos que se añaden, así que lo que hay hoy no cambia. Un saldo inicial de 0 se toma como «sin rellenar». La persona puede escribir otro.
+- **Inversión.** La cuenta de inversión empieza el mismo día. Lo que no explican las compras y ventas es lo que ha subido o bajado y se anota como cambio de valor.
+- **Antes de guardar** se ve cómo quedan las dos cuentas y «Disponible hoy».
+- No se puede empezar dentro de un mes cerrado. «Deshacer» devuelve también las fechas y los saldos iniciales.
 
 ## Categoría propuesta
 

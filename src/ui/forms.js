@@ -68,7 +68,7 @@ export const FORMS = {
     save: (s, f, d) => ({ changes: saveAccount(s.model, { ...d, name: text(f, 'name'), type: f.get('type'), openingBalance: cents(f, 'openingBalance'), openingDate: f.get('openingDate'), currency: 'EUR', liquid: f.has('liquid'), status: f.has('closed') ? 'closed' : 'active' }), message: 'Cuenta guardada' })
   },
   balance: {
-    open: (s, { a }) => form(`Ajustar saldo de ${a.name}`, html`<p>Según la app hay ${formatMoney(a.balance)}. Escribe el saldo real de hoy.</p>${amountField('Saldo real (€)', 'real', null)}<p class="dim">Si hay diferencia, se anota como ajuste. No cuenta como ingreso ni como gasto. Antes, comprueba que no falte un movimiento.</p>`, 'Comprobar saldo'),
+    open: (s, { a }) => form(`Ajustar saldo de ${a.name}`, html`<p>Según la app hay ${formatMoney(a.balance)}. Escribe el saldo real de hoy.</p>${amountField('Saldo real (€)', 'real', null)}<p class="dim">${a.type === 'investment' ? 'Si hay diferencia, se anota como cambio de valor. Suma o resta en el ahorro, no en «Disponible hoy».' : 'Si hay diferencia, se anota como ajuste. No cuenta como ingreso ni como gasto. Antes, comprueba que no falte un movimiento.'}</p>`, 'Comprobar saldo'),
     draft: (s, { a }) => ({ id: a.id }),
     save(s, f, d) { const { diff, changes } = checkBalance(s.model, d.id, cents(f, 'real')); return { changes, message: diff ? `Ajuste anotado: ${formatMoney(diff)}` : 'El saldo cuadra' }; }
   },

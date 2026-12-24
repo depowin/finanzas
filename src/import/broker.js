@@ -9,6 +9,7 @@ export const isBrokerExport = header => { const names = header.map(plain); retur
 const INVEST = /^(PRIVATE_MARKET_(BUY|SELL)|FINAL_MATURITY|LIQUIDATION_PROCEEDS|IPO_SUBSCRIPTION)$/;
 const TAX = /^(EARNINGS|TAX_OPTIMIZATION|PRE_DETERMINED_TAX_BASE|SEC_ACCOUNT)$/;
 const LABEL = { INTEREST_PAYMENT: () => 'Intereses', DIVIDEND: n => `Dividendo de ${n || 'valores'}`, DISTRIBUTION: n => `Reparto de ${n || 'valores'}`, BUY: n => `Compra de ${n || 'valores'}`, PRIVATE_MARKET_BUY: n => `Compra de ${n || 'valores'}`, SELL: n => `Venta de ${n || 'valores'}`, PRIVATE_MARKET_SELL: n => `Venta de ${n || 'valores'}`, FEE: () => 'Comisión', CARD_ORDERING_FEE: () => 'Comisión de la tarjeta', BENEFITS_SAVEBACK: () => 'Bonificación de la tarjeta', BONUS: () => 'Bonificación', STOCKPERK: () => 'Bonificación en acciones' };
+const KIND = [[/^CARD_/, 'Pago con tarjeta'], [/INBOUND/, 'Transferencia recibida'], [/OUTBOUND/, 'Transferencia enviada'], [/DIRECT_DEBIT/, 'Recibo domiciliado']];
 const FILLER = /^(no sepa description provided|(\w+ )?card transaction)$/i;
 
 export function readBrokerExport(header, body) {
@@ -21,7 +22,7 @@ export function readBrokerExport(header, body) {
     // El efectivo que se mueve es el importe con su comisión y su impuesto, que ya traen signo.
     const amount = toCents(parts[0] + parts[1] + parts[2]), currency = tidy(at(r, 'currency')).toUpperCase(), name = tidy(at(r, 'name')), note = [at(r, 'payment_reference'), at(r, 'description')].map(tidy).find(t => t && !FILLER.test(t)) ?? '', who = tidy(at(r, 'counterparty_name'));
     const invest = category === 'TRADING' || INVEST.test(type), label = LABEL[type]?.(name) ?? (TAX.test(type) ? 'Impuestos de inversiones' : ''), payee = label || who || name || note || 'Movimiento';
-    const row = { date, valueDate: null, payee, text: label || note === payee ? '' : note, kind: type.toLowerCase().replaceAll('_', ' '), amount, balance: null, iban: ibanTail(at(r, 'counterparty_iban')), mcc: tidy(at(r, 'mcc_code')) || null };
+    const row = { date, valueDate: null, payee, text: label || note === payee ? '' : note, kind: KIND.find(([re]) => re.test(type))?.[1] ?? '', amount, balance: null, iban: ibanTail(at(r, 'counterparty_iban')), mcc: tidy(at(r, 'mcc_code')) || null };
     if (invest) row.invest = true;
     // La entrega de un fondo privado llega semanas después de pagarlo: es el mismo dinero y no se cuenta dos veces.
     if (type === 'BUY' && plain(at(r, 'asset_class')) === 'private_fund') row.skip = 'Es la entrega de algo ya pagado'; else if (!amount) row.skip = 'No mueve dinero';

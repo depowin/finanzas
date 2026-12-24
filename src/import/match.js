@@ -17,7 +17,7 @@ const LATE = 10, EARLY = 3, PLAN = 10, NEAR = 5, FAR = 20, SAME = 3, BETWEEN = 5
 export function planImport(model, { statement, accountId, investmentId = null, choices = new Map(), tails = new Map() }) {
   const { data, today } = model, account = data.accounts.find(a => a.id === accountId), book = buildBook(data), used = new Set(), found = new Map(), rows = statement.rows, periods = [...model.periods, model.next];
   const closed = date => Boolean(periodOf(periods, date)?.closed), said = r => [realPayee(r), r.payee, r.text].join(' ');
-  const skip = r => r.skip ?? (r.date < account.openingDate ? `Es anterior al ${formatDate(account.openingDate)}, cuando empieza la cuenta. Ya está en su saldo inicial` : r.date > today ? 'Tiene fecha futura' : null);
+  const early = r => r.date < account.openingDate, skip = r => r.skip ?? (early(r) ? `Es anterior al ${formatDate(account.openingDate)}, cuando empieza la cuenta. Ya está en su saldo inicial` : r.date > today ? 'Tiene fecha futura' : null);
   const free = rows.filter(r => !skip(r) && !choices.get(r.n)?.apart), take = (r, state, target) => { found.set(r.n, { state, target }); used.add(target.id); }, open = r => !found.has(r.n);
   const mine = data.transactions.filter(t => t.accountId === accountId), index = list => { const m = new Map(); for (const t of list) m.set(t.amount, [...(m.get(t.amount) || []), t]); return m; }, posted = index(mine.filter(t => t.status === 'posted')), waiting = mine.filter(t => t.status !== 'posted');
   // Lo que vino de otro archivo ya está; lo anotado a mano se une a su fila. En un mes cerrado no se toca nada.
@@ -41,18 +41,20 @@ export function planImport(model, { statement, accountId, investmentId = null, c
     }
   }
   // 3. Lo mismo con signo contrario en otra cuenta propia: es una transferencia, no un ingreso y un gasto.
-  const paidByReserve = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), others = index(data.transactions.filter(t => t.accountId !== accountId && t.status === 'posted' && !t.transferId && ['income', 'expense'].includes(t.type) && !closed(t.budgetDate) && !paidByReserve.has(t.id)));
+  const paidByReserve = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), others = index(data.transactions.filter(t => t.accountId !== accountId && t.status === 'posted' && !t.transferId && (['income', 'expense'].includes(t.type) || (t.type === 'adjustment' && t.importBatchId)) && !closed(t.budgetDate) && !paidByReserve.has(t.id)));
   for (const r of free.filter(open)) if (Math.abs(r.amount) >= 1000 && !r.invest) for (const t of others.get(-r.amount) || []) { const d = Math.abs(days(t.bankDate, r.date)); if (d <= BETWEEN) pairs.push([30 + d - (tails.get(r.iban) === t.accountId ? 20 : 0) - (TRANSFER.test(said(r)) || TRANSFER.test(t.description) ? 5 : 0), r, 'pair', t]); }
   for (const [, r, state, t] of pairs.sort((a, b) => a[0] - b[0])) if (open(r) && !used.has(t.id)) take(r, state, t);
 
   const out = rows.map(row => {
     const reason = skip(row), hit = found.get(row.n), choice = choices.get(row.n) ?? {}, base = { row, n: row.n, state: hit?.state ?? 'new', target: hit?.target ?? null, on: false, what: '', reason: null, problem: null, key: `${row.amount < 0 ? '-' : '+'}${payeeKey(realPayee(row))}` };
-    if (reason) return { ...base, state: 'skip', reason }; if (base.state === 'known') return base;
+    if (reason) return { ...base, state: 'skip', reason, early: !row.skip && early(row) }; if (base.state === 'known') return base;
     const has = hit?.target.categoryId, proposed = has ?? (['income', 'expense', undefined].includes(hit?.target.type) ? category(row) : null), own = !hit && (row.invest ? investmentId : tails.get(row.iban) !== accountId && tails.get(row.iban));
     base.what = (choice.what?.startsWith('e:') ? null : choice.what) ?? (own ? `t:${own}` : proposed ? `${row.amount > 0 && book.kinds.get(proposed) === 'expense' ? 'r' : 'c'}:${proposed}` : '');
     base.settled = Boolean(has) || base.state === 'pair' || hit?.target.type === 'transfer';
     if (base.state === 'new') {
-      const to = base.what.startsWith('t:') && data.accounts.find(a => a.id === base.what.slice(2)); if (row.invest && !base.what) base.problem = 'Elige a qué cuenta de inversión va'; if (to && to.openingDate > row.date) base.problem = `«${to.name}» empieza el ${formatDate(to.openingDate)}. Cambia esa fecha o clasifícalo de otra forma`;
+      const to = base.what.startsWith('t:') && data.accounts.find(a => a.id === base.what.slice(2)); if (row.invest && !base.what) base.problem = 'Elige a qué cuenta de inversión va'; 
+      // La otra cuenta empieza después: su saldo inicial ya cuenta con este dinero. Se anota solo aquí, sin ser ingreso ni gasto.
+      if (to && to.openingDate > row.date) base.before = to;
       if (closed(row.date)) { const p = periodOf(periods, row.date); base.moved = periods.find(x => !x.closed && x.from > row.date); base.reason = `${p.name} está cerrado. Si lo marcas, contará para ${base.moved.name.toLowerCase()}`; }
     }
     base.on = !base.problem && (choice.on ?? !(base.moved || row.doubt)); return base;

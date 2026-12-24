@@ -1,6 +1,7 @@
 // Guardar o deshacer una importación. Como los demás casos de uso, devuelve cambios para DataProvider.commit().
 import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
+import { formatDate } from '../domain/dates.js';
 import { periodOf } from '../domain/periods.js';
 import { plain } from '../import/values.js';
 import { realPayee } from '../import/classify.js';
@@ -8,16 +9,16 @@ import { budgetDateFor, reserveBalance } from './movements.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
 
-/** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. */
-export function importChanges(model, plan, { fileName = '', profile = null } = {}) {
-  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), periods = [...model.periods, model.next], left = new Map(), changes = [];
+/** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. begin: cambios para que las cuentas empiecen antes. */
+export function importChanges(model, plan, { fileName = '', profile = null, begin = [] } = {}) {
+  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), periods = [...model.periods, model.next], left = new Map(), changes = [...begin];
   if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
   const saved = profile && { id: newId(), ...profile, settings: JSON.stringify(profile.settings) };
   if (saved && !(saved.version && model.data.importProfiles?.some(p => p.id === saved.id && p.settings === saved.settings && p.accountId === saved.accountId))) changes.push(change('ImportProfiles', saved));
   changes.push(change('ImportBatches', { id: batchId, profileId: saved?.id ?? null, fileName: cut(fileName, 200), importedAt: model.today, accepted: rows.length, rejected: plan.rows.filter(r => r.state === 'new' && !r.on).length }));
   // Un previsto que se paga unos días antes o después sigue contando para su mes.
   const month = (date, wanted) => { const own = periodOf(periods, date), p = wanted ? periodOf(periods, wanted) : null; return p && p !== own && !p.closed ? budgetDateFor(date, p) : own && !own.closed ? date : budgetDateFor(date, periods.find(x => !x.closed && x.from > date)); };
-  for (const { row, state, target: t, what } of rows) {
+  for (const { row, state, target: t, what, before } of rows) {
     const [mode, ref] = [what[0], what.slice(2) || null], name = realPayee(row), base = { bankDate: row.date, status: 'posted', amount: row.amount, importBatchId: batchId }, category = ['c', 'r'].includes(mode) ? ref : null;
     const fresh = { ...base, accountId: account.id, budgetDate: month(row.date), description: cut(name, 300) || 'Movimiento', merchant: cut(name, 120), notes: cut(row.text, 300) };
     if (state === 'join') {
@@ -26,7 +27,8 @@ export function importChanges(model, plan, { fileName = '', profile = null } = {
     } else if (state === 'expected') {
       const id = newId(), budgetDate = month(row.date, t.budgetDate); changes.push(change('Transactions', { ...fresh, id, budgetDate, expectedDate: t.expectedDate, type: t.type, description: t.description, categoryId: t.categoryId ?? category, incomeRuleId: t.incomeRuleId ?? null, recurringExpenseId: t.recurringExpenseId ?? null }));
       if (t.reserveId) { const inside = left.get(t.reserveId) ?? reserveBalance(model, t.reserveId), covered = Math.min(-row.amount, inside); if (covered > 0) { left.set(t.reserveId, inside - covered); changes.push(change('ReserveMovements', { id: newId(), reserveId: t.reserveId, date: budgetDate, amount: covered, kind: 'use', source: 'period', transactionId: id })); } }
-    } else if (state === 'pair' || mode === 't') {
+    } else if (before) changes.push(change('Transactions', { ...fresh, id: newId(), type: 'adjustment' }));
+    else if (state === 'pair' || mode === 't') {
       const transferId = newId(), leg = { ...fresh, id: newId(), type: 'transfer', transferId, merchant: null }; changes.push(change('Transactions', leg));
       if (state === 'pair') changes.push(change('Transactions', { ...t, type: 'transfer', transferId, categoryId: null, merchant: null }));
       else changes.push(change('Transactions', { ...leg, id: newId(), accountId: ref, amount: -row.amount, importBatchId: null }));
@@ -50,6 +52,11 @@ export function undoImport(provider, model, batchId) {
     const now = provider.get('Transactions', row.id); if (!now) continue; touch(now.budgetDate);
     if (row.version === 1) { gone.add(row.id); changes.push({ table: 'Transactions', op: 'delete', record: { id: row.id, version: now.version } }); }
     else { const before = provider.rows.Transactions.find(r => r.id === row.id && r.version === row.version - 1); touch(before.budgetDate); changes.push({ table: 'Transactions', op: 'update', record: { ...before, version: now.version } }); }
+  }
+  for (const row of provider.rows.Accounts.filter(r => r.commitId === batch.commitId && r.version > 1)) {
+    const now = provider.get('Accounts', row.id), before = provider.rows.Accounts.find(r => r.id === row.id && r.version === row.version - 1); if (!now || now.openingDate !== row.openingDate || now.openingBalance !== row.openingBalance) continue;
+    if (model.data.transactions.some(t => t.accountId === row.id && t.bankDate && t.bankDate < before.openingDate && !gone.has(t.id))) throw new AppError(`«${now.name}» tiene otros movimientos anteriores al ${formatDate(before.openingDate)}. Deshaz antes las importaciones más recientes.`);
+    changes.push({ table: 'Accounts', op: 'update', record: { ...now, openingDate: before.openingDate, openingBalance: before.openingBalance } });
   }
   for (const table of ['ReserveMovements', 'BalanceChecks']) for (const r of provider.list(table)) if (gone.has(r.transactionId) || provider.rows[table].some(x => x.id === r.id && x.version === 1 && x.commitId === batch.commitId)) changes.push({ table, op: 'delete', record: { id: r.id, version: r.version } });
   return changes;
