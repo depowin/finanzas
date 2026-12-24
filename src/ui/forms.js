@@ -14,7 +14,7 @@ import { budgetDateFor, checkBalance, reserveBalance, saveAccount, saveMovement 
 import { contribute, release, saveReserve, useSavings } from '../usecases/reserves.js';
 import { nextDate, saveBudget, saveManualPeriod, savePeriodType, saveRule } from '../usecases/planning.js';
 import { addSubs, recategorize, saveCategory, twins, usualSubs } from '../usecases/categories.js';
-import { blockLimit, loadBudgetList, matchList, readBudgetList } from '../usecases/budget-list.js';
+import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../usecases/budget-list.js';
 import { nextToClose, reopenPeriod } from '../usecases/closing.js';
 import { saveCategoryRule } from '../usecases/importing.js';
 
@@ -53,10 +53,10 @@ function categoryFrom(s, f, kind) {
 
 /** La lista tal como está en la revisión. */
 function reviewed(f, blocks) {
-  return blocks.map((b, i) => { const [mode, id = null] = String(f.get(`place-${i}`)).split(':'); return { ...b, mode, id, amount: b.lines.length ? b.amount : cents(f, `amount-${i}`, null), lines: b.lines.map((l, k) => ({ ...l, amount: cents(f, `amount-${i}-${k}`, null), what: f.get(`what-${i}-${k}`) })) }; });
+  return blocks.map((b, i) => { const [mode, id = null] = String(f.get(`place-${i}`)).split(':'), money = b.kind === 'expense'; return { ...b, mode, id, amount: b.lines.length || !money ? b.amount : cents(f, `amount-${i}`, null), lines: b.lines.map((l, k) => ({ ...l, amount: money ? cents(f, `amount-${i}-${k}`, null) : null, what: f.get(`what-${i}-${k}`) })) }; });
 }
-/** Suma de cada bloque mientras se revisa; null si algún importe está a medias. */
-export function reviewTotals(f, blocks) { try { return reviewed(f, blocks).map(b => b.mode === 'skip' ? 0 : blockLimit(b)); } catch { return null; } }
+/** Límite de cada categoría mientras se revisa, { before, after }; null si algún importe está a medias. */
+export function reviewTotals(s, f, blocks) { try { return reviewed(f, blocks).map(b => rootLimit(s.model, b)); } catch { return null; } }
 
 export const FORMS = {
   movement: {
@@ -161,22 +161,28 @@ export const FORMS = {
     draft: () => ({}),
     save(s, f) { const picked = f.getAll('sub').map(x => { const [rootId, name] = x.split('|'); return { rootId, name }; }), changes = addSubs(s.model, picked); return { changes, message: changes.length === 1 ? '1 subcategoría añadida' : `${changes.length} subcategorías añadidas` }; }
   },
-  /** Presupuesto escrito como lista: primero el texto y después la revisión, donde aún se puede corregir todo. */
+  /** Categorías y presupuesto escritos como lista: primero el texto y después la revisión, donde aún se puede corregir todo. */
   'budget-list': {
-    open: (s, { list = '' }) => form('Cargar un presupuesto', html`<p>Pega o escribe vuestra lista. Primero la categoría y debajo lo que incluye, con su importe al mes. Deja una línea en blanco antes de la siguiente.</p><label>Lista<textarea name="list" rows="11" required placeholder="Ocio&#10;Restaurantes 60,00&#10;Cine 20,00&#10;&#10;Ropa&#10;Niños 40,00">${list}</textarea></label><p class="dim">También vale lo copiado de una hoja de cálculo. Todavía no se guarda nada.</p>`, 'Revisar'),
+    open: (s, { list = '' }) => form('Cargar una lista', html`<p>Pega o escribe vuestra lista. Primero la categoría y debajo sus subcategorías, con el importe al mes si queréis ponerle un límite. Deja una línea en blanco antes de la siguiente.</p><label>Lista<textarea name="list" rows="11" required placeholder="Ocio&#10;Restaurantes 60,00&#10;Cine 20,00&#10;&#10;Ropa&#10;Niños 40,00&#10;Calzado">${list}</textarea></label><p class="dim">También vale lo copiado de una hoja de cálculo. Todavía no se guarda nada.</p>`, 'Revisar'),
     draft: () => ({}),
-    save(s, f) { const list = String(f.get('list')), blocks = readBudgetList(list); if (!blocks.length) throw new AppError('Escribe al menos una categoría.'); return { next: ['budget-review', { list, blocks, match: matchList(s.model, blocks) }] }; }
+    save(s, f) { const list = String(f.get('list')), blocks = readBudgetList(list); if (!blocks.length) throw new AppError('Escribe al menos una categoría.'); return { next: ['budget-review', { list, blocks: mergeList(s.model, blocks) }] }; }
   },
   'budget-review': {
-    open(s, { blocks, match }) {
-      const WHAT = [['limit', 'Límite al mes'], ['reserve', 'Reserva: apartar cada mes'], ['none', 'Solo la categoría'], ['skip', 'No añadir']], amount = (name, value, label) => html`<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="${label}" value="${value === null ? '' : moneyInput(value)}">`, all = roots(s, 'expense');
-      return form('Revisa tu presupuesto', html`<p>Corrige lo que haya cambiado. No se guarda nada hasta que pulses «Guardar presupuesto».</p>${blocks.map((b, i) => html`<fieldset class="plan"><legend>${b.name}</legend>
-        <label>En la app<select name="place-${i}">${options([['new', `Crear «${b.name}»`], ...all.filter(c => c.name !== b.name && c.id === match[i].id).map(c => [`rename:${c.id}`, `«${c.name}» pasa a llamarse «${b.name}»`]), ...all.map(c => [`use:${c.id}`, `Usar «${c.name}»`]), ['skip', 'No añadir']], match[i].id ? `${match[i].mode}:${match[i].id}` : match[i].mode)}</select></label>
-        ${b.lines.length ? html`<ul>${b.lines.map((l, k) => html`<li><span>${l.name}</span>${amount(`amount-${i}-${k}`, l.amount, `Importe de ${l.name}`)}<select name="what-${i}-${k}" aria-label="Qué es ${l.name}">${options(WHAT, l.what)}</select></li>`)}</ul>` : html`<label>Límite al mes (€)${amount(`amount-${i}`, b.amount, `Límite de ${b.name}`)}</label>`}<p class="total"><span>Límite de ${b.name}</span><span class="num" data-block="${i}"></span></p></fieldset>`)}
-        <p class="total"><span>En total, al mes</span><span class="num" data-block="all"></span></p><p class="dim">Las inversiones no son un gasto: el dinero sigue siendo vuestro. Lo que se paga una vez al año va mejor como reserva, que se llena poco a poco.</p>`, 'Guardar presupuesto', button('Volver a la lista', 'budget-list'));
+    open(s, { blocks }) {
+      const WHAT = [['limit', 'Límite al mes'], ['reserve', 'Reserva: apartar cada mes'], ['none', 'Solo la categoría'], ['skip', 'No añadir']], PLAIN = WHAT.slice(2), listed = x => x.asked !== undefined && html`<small class="dim" data-asked="${moneyInput(x.asked)}">En la lista: ${formatMoney(x.asked)}</small>`;
+      const amount = (name, x, label) => html`<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="${label}" value="${x.amount === null ? '' : moneyInput(x.amount)}">`, differs = blocks.some(b => [b, ...b.lines].some(x => x.asked !== undefined)), incomes = blocks.some(b => b.kind === 'income');
+      const place = (b, i) => { const all = roots(s, b.kind); return html`<label>En la app<select name="place-${i}">${options([['new', 'Categoría nueva'], ...all.filter(c => c.name !== b.name && c.id === b.id).map(c => [`rename:${c.id}`, `Cambia el nombre de «${c.name}»`]), ...all.map(c => [`use:${c.id}`, c.name === b.name ? 'La que ya tenéis' : `Dentro de «${c.name}»`]), ['skip', 'No añadir']], b.id ? `${b.mode}:${b.id}` : b.mode)}</select></label>`; };
+      const line = (b, i) => (l, k) => html`<li class="${b.kind === 'income' ? 'bare' : ''}"><span>${l.name}${listed(l)}</span>${b.kind !== 'income' && amount(`amount-${i}-${k}`, l, `Importe de ${l.name}`)}<select name="what-${i}-${k}" aria-label="Qué es ${l.name}">${options(b.kind === 'income' ? PLAIN : WHAT, l.what)}</select></li>`;
+      return form('Revisa la lista', html`<p>Toca una categoría para ver y corregir lo que lleva dentro. No se guarda nada hasta que pulses «Guardar».</p>${differs && html`<div class="why"><p>Algunos importes ya estaban en la app con otro valor. Se dejan como están.</p>${button('Usar los de la lista', 'use-list')}</div>`}
+        ${blocks.map((b, i) => html`<details class="plan" ${blocks.length < 4 || [b, ...b.lines].some(x => x.asked !== undefined || ['reserve', 'skip'].includes(x.what)) ? 'open' : ''}><summary><span><b>${b.name}</b><small class="dim" data-place="${i}"></small></span>${b.kind !== 'income' && html`<span class="num" data-block="${i}"></span>`}</summary>${place(b, i)}${b.lines.length > 0 && html`<ul>${b.lines.map(line(b, i))}</ul>`}
+        ${b.kind !== 'income' && html`${!b.lines.length && html`<label>Límite al mes (€, opcional)${amount(`amount-${i}`, b, `Límite de ${b.name}`)}${listed(b)}</label>`}`}</details>`)}
+        <p class="total"><span>Límites en total, al mes</span><span class="num" data-block="all"></span></p><p class="dim">Las inversiones no son un gasto: el dinero sigue siendo vuestro. Lo que se paga una vez al año va mejor como reserva, que se llena poco a poco.${incomes ? ' Los ingresos no llevan límite: su importe y su día de cobro se ponen en Planificación, «Ingresos fijos».' : ''}</p>`, 'Guardar', button('Volver', 'budget-list', { aria: 'Volver a la lista' }));
     },
     draft: (s, { blocks }) => ({ blocks }),
-    save(s, f, d) { const { changes, count } = loadBudgetList(s.model, reviewed(f, d.blocks)); return { changes, message: `Presupuesto guardado: ${count.limits === 1 ? '1 límite' : `${count.limits} límites`}${count.reserves ? ` y ${count.reserves === 1 ? '1 reserva' : `${count.reserves} reservas`}` : ''}` }; }
+    save(s, f, d) {
+      const { changes, count } = loadBudgetList(s.model, reviewed(f, d.blocks)), n = (x, one, many) => x ? [`${x} ${x === 1 ? one : many}`] : [], parts = [...n(count.categories, 'categoría nueva', 'categorías nuevas'), ...n(count.limits, 'límite', 'límites'), ...n(count.reserves, 'reserva', 'reservas')];
+      return { changes, message: parts.length ? `Guardado: ${parts.join(', ').replace(/, ([^,]*)$/, ' y $1')}` : 'Lista guardada' };
+    }
   },
   'category-rule': {
     open: (s, { rule: r }) => form(r ? 'Editar regla' : 'Añadir regla', html`${field('Si el texto del banco contiene', 'pattern', html`maxlength="200" required placeholder="Panadería" value="${r?.pattern ?? ''}"`)}<label>Categoría<select name="categoryId">${[['expense', 'Gastos'], ['income', 'Ingresos']].map(([k, n]) => html`<optgroup label="${n}">${options(labels(s, k), r?.categoryId)}</optgroup>`)}</select></label><p class="dim">No distingue mayúsculas ni tildes. Se usa en las próximas importaciones; lo ya guardado no cambia.</p>`, 'Guardar', r && button('Borrar', 'delete-category-rule', { id: r.id }, 'btn neg')),

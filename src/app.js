@@ -136,6 +136,7 @@ const ACTIONS = {
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
   'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form [name=sub]')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
+  'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
@@ -158,7 +159,17 @@ function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s,
 /** Muestra solo los campos que corresponden a lo elegido. */
 function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); f.querySelectorAll('[data-new]').forEach(x => { x.hidden = f.elements[x.dataset.new].value !== 'new'; });
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('subId') || now.get('categoryId') || '') === twins.dataset.twins;
-  if (form.name === 'budget-review') { const sums = reviewTotals(now, form.data.blocks); f.querySelectorAll('[data-block]').forEach(x => { const i = x.dataset.block; x.textContent = !sums ? '…' : formatMoney(i === 'all' ? sums.reduce((a, b) => a + b, 0) : sums[i]); }); } }
+  if (form.name === 'budget-review') showTotals(now, f);
+}
+/** Resumen de cada categoría de la lista que se está revisando: qué pasará con ella y su límite. */
+function showTotals(fields, f) {
+  const { blocks } = form.data, list = reviewTotals(s, fields, blocks), many = n => n ? `, ${n} ${n === 1 ? 'subcategoría' : 'subcategorías'}` : '';
+  f.querySelectorAll('[data-place]').forEach(x => { const i = x.dataset.place; x.textContent = `${f.elements[`place-${i}`].selectedOptions[0].textContent}${many(blocks[i].lines.filter((l, k) => fields.get(`what-${i}-${k}`) !== 'skip').length)}`; });
+  f.querySelectorAll('[data-block]').forEach(x => {
+    const i = x.dataset.block, { before = null, after = null } = !list ? {} : i === 'all' ? { after: list.reduce((a, b) => a + (b.after ?? 0), 0) } : list[i];
+    render(x, !list ? '…' : after || i === 'all' ? html`${formatMoney(after)}${before !== null && before !== after && html`<small class="dim">ahora ${formatMoney(before)}</small>`}` : '');
+  });
+}
 
 /** Guarda, vuelve a dibujar y avisa. Tras un fallo de red, primero relee por si el cambio sí llegó. */
 async function store(fn, message, moved) {
@@ -238,6 +249,8 @@ document.addEventListener('change', e => {
   if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
   if (t.name === 'type' && t.value !== 'transfer' && f.elements.subId) fillCategories(s, f, t.value);
   if (t.name === 'categoryId' && f.elements.subId) fillSubs(s, f);
+  // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
+  const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
   fit(); if (t.value === 'new' && ['categoryId', 'subId'].includes(t.name)) $(`[data-new=${t.name}] input`, f).focus(); if (form.name !== 'movement') return;
   if (t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
 });

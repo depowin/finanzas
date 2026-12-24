@@ -1,7 +1,7 @@
 // Categorías y subcategorías, y presupuesto cargado como lista. Todos los datos son inventados.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { categoryTree, costOf } from '../src/domain/categories.js'; import { forecast } from '../src/domain/forecast.js';
-import { addSubs, deleteCategory, recategorize, removal, saveCategory, twins, usualSubs } from '../src/usecases/categories.js'; import { loadBudgetList, matchList, readBudgetList } from '../src/usecases/budget-list.js'; import { saveBudget, saveRule } from '../src/usecases/planning.js'; import { saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js'; import { saveCategoryRule } from '../src/usecases/importing.js'; import { buildBook, suggest } from '../src/import/classify.js';
+import { addSubs, deleteCategory, recategorize, removal, saveCategory, twins, usualSubs } from '../src/usecases/categories.js'; import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../src/usecases/budget-list.js'; import { saveBudget, saveRule } from '../src/usecases/planning.js'; import { saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js'; import { saveCategoryRule } from '../src/usecases/importing.js'; import { buildBook, suggest } from '../src/import/classify.js';
 
 const eur = c => c * 100;
 async function family(today = '2027-03-17') {
@@ -57,7 +57,7 @@ test('subcategorías habituales: solo se proponen las que faltan', async () => {
 test('al importar se propone la subcategoría si solo hay una que encaje', async () => {
   const h = await family(), what = (payee, amount = -1200) => { const id = suggest({ payee, text: '', kind: '', amount }, buildBook(h.model.data)); return categoryTree(h.model.data.categories).label(id); };
   assert.equal(what('PIZZERIA EJEMPLO'), 'Ocio'); await h.sub('Restaurantes', 'Ocio'); await h.sub('Salud', 'Seguros'); await h.sub('Luz', 'Vivienda');
-  assert.equal(what('PIZZERIA EJEMPLO'), 'Ocio › Restaurantes'); assert.equal(what('Apotheke am Ejemplo'), 'Salud'); assert.equal(what('STROM EJEMPLO'), 'Vivienda › Luz', 'aunque esté en otra categoría'); await h.sub('Luz del garaje', 'Vivienda'); assert.equal(what('STROM EJEMPLO'), 'Suministros', 'con dos posibles no se adivina');
+  assert.equal(what('PIZZERIA EJEMPLO'), 'Ocio › Restaurantes'); assert.equal(what('Apotheke am Ejemplo'), 'Salud'); assert.equal(what('STROM EJEMPLO'), 'Vivienda › Luz', 'aunque esté en otra categoría'); await h.sub('Luz del garaje', 'Vivienda'); assert.equal(what('STROM EJEMPLO'), 'Vivienda', 'con dos posibles se queda en su categoría'); await h.sub('Luz', 'Ocio'); assert.equal(what('STROM EJEMPLO'), 'Suministros', 'repartidas entre dos categorías no se adivina');
 });
 
 const LIST = 'Hogar\t140,00 €\nAlquiler plaza\t100,00 €\nLuz\t40,00 €\n\nCoche\nGasolina 60\nRevisión (pago anual): 15,50 €\nPeajes\n\nVarios 80\n- Comisiones 5,00\n- Fondo indexado 50,00\n\nIngresos\nNómina 1.000,00\n\nRopa 30,00';
@@ -67,13 +67,24 @@ test('lista de presupuesto: lee texto y hojas de cálculo', () => {
   assert.deepEqual(readBudgetList('Comida 40\nRopa 50\nOcio 10').map(x => x.name), ['Comida', 'Ropa', 'Ocio'], 'sin cabecera, cada línea es una categoría');
 });
 test('lista de presupuesto: aprovecha las categorías que ya hay y no duplica al repetir', async () => {
-  const h = await family(), home = h.cat('Vivienda'), blocks = () => { const list = readBudgetList(LIST), match = matchList(h.model, list); return list.map((b, i) => ({ ...b, ...match[i] })); };
-  assert.deepEqual(blocks().map(b => b.mode), ['rename', 'rename', 'rename', 'skip', 'use']); await h.move(eur(20), '2027-03-03', home); const { changes, count } = loadBudgetList(h.model, blocks()); await h.do(changes);
-  assert.equal(h.p.get('Categories', home).name, 'Hogar'); assert.equal(h.p.getTransactions()[0].categoryId, home); assert.deepEqual(count, { categories: 6, limits: 8, reserves: 1 }); assert.equal(h.cat('Fondo indexado'), undefined); assert.equal(h.cat('Nómina'), undefined);
-  const limit = n => budget(h, h.cat(n))?.limit; assert.deepEqual(['Hogar', 'Alquiler plaza', 'Coche', 'Gasolina', 'Revisión (pago anual)', 'Varios', 'Ropa'].map(limit), [14000, 10000, 6000, 6000, undefined, 3000, 3000]); assert.equal(h.p.list('Reserves')[0].monthlyAmount, 1550); assert.equal(h.now.available, eur(-20), 'apartar en una reserva sigue siendo decisión vuestra');
-  assert.throws(() => loadBudgetList(h.model, blocks()), /ya estaba/); const again = blocks(); again[0].lines[1].amount = 4500; await h.do(loadBudgetList(h.model, again).changes); assert.equal(limit('Luz'), 4500); assert.equal(limit('Hogar'), 14500); assert.equal(h.p.getBudgets().filter(b => b.categoryId === home).length, 1);
+  const h = await family(), home = h.cat('Vivienda'), blocks = (text = LIST) => mergeList(h.model, readBudgetList(text));
+  assert.deepEqual(blocks().map(b => [b.mode, b.kind]), [['rename', 'expense'], ['rename', 'expense'], ['rename', 'expense'], ['new', 'income'], ['use', 'expense']]); await h.move(eur(20), '2027-03-03', home); const { changes, count } = loadBudgetList(h.model, blocks()); await h.do(changes);
+  assert.equal(h.p.get('Categories', home).name, 'Hogar'); assert.equal(h.p.getTransactions()[0].categoryId, home); assert.deepEqual(count, { categories: 8, limits: 8, reserves: 1 }); assert.equal(h.cat('Fondo indexado'), undefined); assert.equal(h.p.get('Categories', h.cat('Nómina')).kind, 'income');
+  const limit = n => budget(h, h.cat(n))?.limit; assert.deepEqual(['Hogar', 'Alquiler plaza', 'Coche', 'Gasolina', 'Revisión (pago anual)', 'Varios', 'Ropa', 'Nómina'].map(limit), [14000, 10000, 6000, 6000, undefined, 3000, 3000, undefined]); assert.equal(h.p.list('Reserves')[0].monthlyAmount, 1550); assert.equal(h.now.available, eur(-20), 'apartar en una reserva sigue siendo decisión vuestra');
+  assert.throws(() => loadBudgetList(h.model, blocks()), /ya está en la app/); const again = blocks(); again[0].lines[1].amount = 4500; await h.do(loadBudgetList(h.model, again).changes); assert.equal(limit('Luz'), 4500); assert.equal(limit('Hogar'), 14500); assert.equal(h.p.getBudgets().filter(b => b.categoryId === home).length, 1);
+});
+test('lista de presupuesto: lo que ya está en la app manda sobre la lista', async () => {
+  const h = await family(), of = n => budget(h, h.cat(n))?.limit, merge = text => mergeList(h.model, readBudgetList(text)); await h.do(loadBudgetList(h.model, merge('Transporte\nGasolina 60\nPeajes 10\nRevisión anual 15')).changes);
+  await h.do(saveBudget(h.model, { categoryId: h.cat('Gasolina'), amount: 9000 })); await h.do(saveBudget(h.model, { categoryId: h.cat('Transporte'), amount: 12000 })); const r = h.p.list('Reserves')[0]; await h.p.save('Reserves', { ...r, monthlyAmount: 2200 });
+  const [b] = merge('Transporte\nGasolina 60\nRevisión anual 15\nTaller'); assert.deepEqual(b.lines.map(l => [l.amount, l.asked, l.what]), [[9000, 6000, 'limit'], [2200, 1500, 'reserve'], [null, undefined, 'none']]); assert.deepEqual(rootLimit(h.model, b), { before: 12000, after: 12000 });
+  await h.do(loadBudgetList(h.model, [b]).changes); assert.deepEqual([of('Gasolina'), of('Transporte'), of('Taller')], [9000, 12000, undefined]); assert.ok(h.cat('Taller')); assert.equal(h.p.list('Reserves')[0].monthlyAmount, 2200);
+  const [c] = merge('Transporte\nTaller 25'); assert.deepEqual(rootLimit(h.model, c), { before: 12000, after: 12500 }, 'cuenta también lo que no está en la lista'); const [d] = merge('Ropa 30'); assert.equal(d.amount, 3000); await h.do(loadBudgetList(h.model, [d]).changes); assert.deepEqual([merge('Ropa 50')[0].amount, merge('Ropa 50')[0].asked], [3000, 5000]);
+});
+test('lista sin importes: solo crea categorías y subcategorías, también de ingresos', async () => {
+  const h = await family(), blocks = mergeList(h.model, readBudgetList('Sueldo\nTrabajo fijo\nTrabajo de tardes 300,00\n\nAyudas\nBeca\n\nEntretenimiento\nCine\nLibros\n\nJardín')), { changes, count } = loadBudgetList(h.model, blocks); assert.deepEqual(blocks.map(b => [b.mode, b.kind]), [['use', 'income'], ['use', 'income'], ['rename', 'expense'], ['new', 'expense']]);
+  await h.do(changes); assert.deepEqual(count, { categories: 6, limits: 0, reserves: 0 }); assert.equal(h.p.getBudgets().length, 0); const tree = categoryTree(h.model.data.categories); assert.equal(tree.label(h.cat('Trabajo de tardes')), 'Sueldo › Trabajo de tardes'); assert.equal(h.p.get('Categories', h.cat('Beca')).kind, 'income'); assert.equal(tree.label(h.cat('Cine')), 'Entretenimiento › Cine');
 });
 test('lista de presupuesto: avisa de lo que no se puede cargar', async () => {
-  const h = await family(), load = (text, fix = b => b) => { const list = readBudgetList(text), match = matchList(h.model, list); return () => loadBudgetList(h.model, fix(list.map((b, i) => ({ ...b, ...match[i] })))); };
+  const h = await family(), load = (text, fix = b => b) => () => loadBudgetList(h.model, fix(mergeList(h.model, readBudgetList(text))));
   assert.throws(load('Ocio\nCine 10\nCine 20'), /dos veces/); assert.throws(load('Ocio 10\n\nOcio 20', b => b.map(x => ({ ...x, mode: 'use', id: h.cat('Ocio') }))), /dos bloques/); assert.throws(load('Ocio\nCine', b => { b[0].lines[0].what = 'limit'; return b; }), /importe/);
 });
