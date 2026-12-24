@@ -4,7 +4,7 @@ import { AppError } from '../data/errors.js';
 import { categoryTree } from '../domain/categories.js';
 import { parseMoney } from '../domain/money.js';
 import { plain } from '../import/values.js';
-import { saveCategory } from './categories.js';
+import { sameName, saveCategory } from './categories.js';
 import { saveBudget } from './planning.js';
 import { saveReserve } from './reserves.js';
 
@@ -28,7 +28,9 @@ export function readBudgetList(text) {
     if (!rest.length || first.amount === null || first.amount >= total(rest)) out.push({ ...first, lines: rest.map(x => ({ ...x, what: guess(x) })) });
     else for (const x of [first, ...rest]) out.push({ ...x, lines: [] });
   }
-  return out.map(x => ({ ...x, name: x.name.slice(0, 80), listed: total(x.lines), lines: x.lines.map(l => ({ ...l, name: l.name.slice(0, 80) })) }));
+  // Un bloque repetido, por ejemplo al pegar dos veces, se junta con el primero.
+  const once = []; for (const x of out) { const first = once.find(y => plain(y.name) === plain(x.name) && (y.amount === x.amount || x.amount === null)); if (first) first.lines.push(...x.lines.filter(l => !first.lines.some(m => plain(m.name) === plain(l.name) && m.amount === l.amount))); else once.push(x); }
+  return once.map(x => ({ ...x, name: x.name.slice(0, 80), listed: total(x.lines), lines: x.lines.map(l => ({ ...l, name: l.name.slice(0, 80) })) }));
 }
 
 const INCOME = /^ingresos?\b|\bsueldos?\b|\bnominas?\b|\bsalarios?\b|^ayudas?\b|^otros ingresos/;
@@ -69,21 +71,23 @@ export function rootLimit(model, b) {
 export function loadBudgetList(model, blocks) {
   const { categories } = model.data, changes = [], count = { categories: 0, limits: 0, reserves: 0 }, used = new Set(), names = new Set();
   const limit = (categoryId, amount) => { if (limitOf(model.data, categoryId) !== amount) { changes.push(...saveBudget(model, { categoryId, amount })); count.limits += 1; } };
-  for (const b of blocks.filter(x => x.mode !== 'skip')) {
-    const old = b.mode === 'new' ? null : categories.find(c => c.id === b.id), kind = old?.kind ?? b.kind, root = old ? (b.mode === 'rename' ? { ...old, name: b.name } : old) : { id: newId(), name: b.name, kind, parentId: null };
-    if (b.mode !== 'new' && !old) throw new AppError('Una de las categorías ya no existe. Vuelve a revisar la lista.');
-    if (used.has(root.id) || (b.mode !== 'use' && names.has(plain(root.name)))) throw new AppError(`Hay dos bloques para «${root.name}». Júntalos en uno.`); used.add(root.id); names.add(plain(root.name));
+  blocks.forEach((b, i) => {
+    if (b.mode === 'skip') return; const problem = (text, at) => { throw new AppError(text, { at }); };
+    // Si ya hay una con ese nombre se usa esa, aunque se pidiera crearla: puede ser de un guardado anterior que sí llegó.
+    const chosen = b.mode === 'new' ? null : categories.find(c => c.id === b.id), old = (b.mode !== 'use' && sameName(model, { id: chosen?.id, name: b.name, kind: chosen?.kind ?? b.kind })) || chosen, kind = old?.kind ?? b.kind, root = old ? (b.mode === 'rename' ? { ...old, name: b.name } : old) : { id: newId(), name: b.name, kind, parentId: null };
+    if (b.mode !== 'new' && !old) problem(`La categoría elegida para «${b.name}» ya no existe. Elige otra.`, `place-${i}`);
+    if (used.has(root.id) || (b.mode !== 'use' && names.has(plain(root.name)))) problem(`Hay dos bloques de la lista para «${root.name}». Elige otra categoría para este o júntalos en la lista.`, `place-${i}`); used.add(root.id); names.add(plain(root.name));
     if (!old || old.name !== root.name) { changes.push(...saveCategory(model, root)); if (!old) count.categories += 1; }
     const seen = new Set();
-    for (const l of b.lines) {
-      if (l.what === 'skip') continue; const key = plain(l.name); if (seen.has(key)) throw new AppError(`«${l.name}» está dos veces en «${root.name}».`); seen.add(key);
-      const now = present(model, old?.id, l.name), id = now.id ?? newId(); if (!now.id) { changes.push(...saveCategory(model, { id, name: l.name, kind, parentId: root.id }, root)); count.categories += 1; } if (kind === 'income') continue;
-      if (['limit', 'reserve'].includes(l.what) && !(l.amount > 0)) throw new AppError(`Escribe el importe de «${l.name}» o elige «Solo la categoría».`);
+    b.lines.forEach((l, k) => {
+      if (l.what === 'skip') return; const key = plain(l.name); if (seen.has(key)) problem(`«${l.name}» está dos veces en «${root.name}». Marca una como «No añadir».`, `what-${i}-${k}`); seen.add(key);
+      const now = present(model, old?.id, l.name), id = now.id ?? newId(); if (!now.id) { changes.push(...saveCategory(model, { id, name: l.name, kind, parentId: root.id }, root)); count.categories += 1; } if (kind === 'income') return;
+      if (['limit', 'reserve'].includes(l.what) && !(l.amount > 0)) problem(`Escribe el importe de «${l.name}» o elige «Solo la categoría».`, `amount-${i}-${k}`);
       if (l.what === 'limit') limit(id, l.amount);
       if (l.what === 'reserve' && now.reserve?.monthlyAmount !== l.amount) { count.reserves += 1; changes.push(...saveReserve(model, now.reserve ? { ...now.reserve, monthlyAmount: l.amount } : { id: newId(), name: l.name, targetAmount: null, targetDate: null, monthlyAmount: l.amount, status: 'active' }, 0)); }
-    }
-    const { after } = rootLimit(model, { ...b, kind }); if (after > 0) limit(root.id, after);
-  }
+    });
+    const { after } = rootLimit(model, { ...b, id: old?.id ?? null, kind }); if (after > 0) limit(root.id, after);
+  });
   if (!changes.length) throw new AppError('Todo esto ya está en la app.');
   return { changes, count };
 }

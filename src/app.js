@@ -10,8 +10,9 @@ import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
-import { deleteCategory, removal } from './usecases/categories.js';
+import { deleteCategory, joinCategories, removal } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
+import { button } from './ui/common.js';
 import { icon } from './ui/drawings.js';
 import { isDark, setMode } from './ui/theme.js';
 import { pour, still } from './ui/water.js';
@@ -135,6 +136,7 @@ const ACTIONS = {
   'use-savings': () => openForm('use-savings', {}),
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
+  'join-category': b => { const from = form.data.category, to = b.dataset.id; return confirm(`¿Unir «${s.label(from.id)}» con «${s.label(to)}»? Sus movimientos, límites y subcategorías pasarán a «${s.label(to)}».`) && change(() => joinCategories(s.model, from.id, to), 'Categorías unidas'); },
   'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form [name=sub]')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
@@ -179,9 +181,16 @@ async function store(fn, message, moved) {
   const r = s.model.result(s.model.current), at = view === 'inicio' && pagerIndex() === s.model.current; if (moved && at) pour(before, freeLevel(r));
   say(moved ? `${message}. Disponible hoy: ${formatMoney(r.available)}` : message);
 }
+/** Escribe el aviso junto al campo que tiene el problema y lo pone a la vista. */
+function pointOut(e) {
+  const field = e.at && $('#form')?.elements[e.at]; if (!(field instanceof HTMLElement) || field.closest('[hidden]')) return false;
+  const note = document.createElement('p'), clash = form.name === 'category' && form.data.category && e.clash; note.className = 'neg trouble'; note.id = 'trouble'; note.setAttribute('role', 'alert');
+  render(note, html`${explain(e)}${clash && html` ${button('Unir las dos', 'join-category', { id: e.clash }, 'link')}`}`);
+  const fold = field.closest('details'); if (fold) fold.open = true; (field.closest('li, label') ?? field).after(note); field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', 'trouble'); field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'center' }); return true;
+}
 async function busy(fn) {
-  const box = $('#dlg').open ? $('#dlg') : $('#main'), buttons = [...box.querySelectorAll('button:not(:disabled)')], error = $('#dlg').open && $('#form-error'); buttons.forEach(b => { b.disabled = true; }); if (error) error.textContent = '';
-  try { await fn(); } catch (e) { if (error) error.textContent = explain(e); else say(explain(e)); if (state.data) keepScroll(); } finally { buttons.forEach(b => { b.disabled = false; }); }
+  const box = $('#dlg').open ? $('#dlg') : $('#main'), buttons = [...box.querySelectorAll('button:not(:disabled)')], error = $('#dlg').open && $('#form-error'); buttons.forEach(b => { b.disabled = true; }); if (error) error.textContent = ''; $('.trouble')?.remove(); $('[aria-invalid]')?.removeAttribute('aria-invalid');
+  try { await fn(); } catch (e) { if (error) { if (!pointOut(e)) error.textContent = explain(e); } else say(explain(e)); if (state.data) keepScroll(); } finally { buttons.forEach(b => { b.disabled = false; }); }
 }
 const act = (fn, message, moved) => busy(() => store(fn, message, moved));
 const change = (changes, message, moved) => act(() => state.data.commit(changes()), message, moved);
@@ -264,7 +273,9 @@ document.addEventListener('submit', e => {
   if (e.target.id !== 'form') return;
   busy(async () => {
     // Repetir el mismo envío reutiliza los mismos identificadores, así que nunca duplica.
-    const key = JSON.stringify([...fields]), out = form.sent?.key === key ? form.sent.out : FORMS[form.name].save(s, fields, form.draft); form.sent = { key, out }; if (out.next) return openForm(...out.next);
+    // Si el envío anterior se quedó sin respuesta, puede que llegara: antes de preparar otro distinto se relee el documento.
+    const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) { await withSession(() => state.data.load()); stale = false; prepare(); }
+    const out = form.sent?.key === key ? form.sent.out : FORMS[form.name].save(s, fields, form.draft); form.sent = { key, out }; if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
     await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(out.changes), out.message, out.pour);

@@ -1,7 +1,7 @@
 // Categorías y subcategorías, y presupuesto cargado como lista. Todos los datos son inventados.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { categoryTree, costOf } from '../src/domain/categories.js'; import { forecast } from '../src/domain/forecast.js';
-import { addSubs, deleteCategory, recategorize, removal, saveCategory, twins, usualSubs } from '../src/usecases/categories.js'; import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../src/usecases/budget-list.js'; import { saveBudget, saveRule } from '../src/usecases/planning.js'; import { saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js'; import { saveCategoryRule } from '../src/usecases/importing.js'; import { buildBook, suggest } from '../src/import/classify.js';
+import { addSubs, deleteCategory, joinCategories, recategorize, removal, saveCategory, twins, usualSubs } from '../src/usecases/categories.js'; import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../src/usecases/budget-list.js'; import { saveBudget, saveRule } from '../src/usecases/planning.js'; import { saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js'; import { saveCategoryRule } from '../src/usecases/importing.js'; import { buildBook, suggest } from '../src/import/classify.js';
 
 const eur = c => c * 100;
 async function family(today = '2027-03-17') {
@@ -15,7 +15,7 @@ const budget = (h, id) => h.now.budgets.find(b => b.categoryId === id);
 
 test('subcategorías: dos niveles, mismo tipo y sin nombres repetidos dentro de una categoría', async () => {
   const h = await family(), ocio = h.cat('Ocio'), cine = await h.sub('Cine', 'Ocio'), save = r => () => saveCategory(h.model, { id: newId(), kind: 'expense', ...r });
-  assert.throws(save({ name: 'cine', parentId: ocio }), /ya tiene/); assert.throws(save({ name: 'Estrenos', parentId: cine }), /principal/); assert.throws(save({ name: 'Nómina', parentId: h.cat('Sueldo') }), /principal/); assert.throws(save({ name: 'ÓCIO' }), /Ya existe/); assert.throws(save({ name: '', parentId: ocio }), /nombre/);
+  await h.move(eur(5), '2027-03-02', cine); assert.throws(save({ name: 'cine', parentId: ocio }), e => e.message === 'Ya existe «Cine» dentro de «Ocio», con 1 movimiento.' && e.at === 'name' && e.clash === cine); assert.throws(save({ name: 'Estrenos', parentId: cine }), /principal/); assert.throws(save({ name: 'Nómina', parentId: h.cat('Sueldo') }), /principal/); assert.throws(save({ name: 'ÓCIO' }), /Ya existe «Ocio» en Gastos, con 1 subcategoría/); assert.throws(save({ name: '', parentId: ocio }), /nombre/);
   assert.doesNotThrow(save({ name: 'Cine', parentId: h.cat('Hijos') })); assert.doesNotThrow(save({ name: 'Cine' }));
   assert.throws(() => saveCategory(h.model, { ...h.p.get('Categories', ocio), parentId: h.cat('Hijos') }), /tiene subcategorías/); const tree = categoryTree(h.model.data.categories); assert.equal(tree.label(cine), 'Ocio › Cine'); assert.equal(tree.root(cine), ocio);
 });
@@ -40,6 +40,12 @@ test('borrar una subcategoría devuelve lo suyo a la categoría; una principal e
   await h.do(saveRule(h.model, 'expense', { id: newId(), name: 'Abono', amount: eur(9), frequency: 'monthly', next: '2027-03-25', endDate: null, accountId: h.account, categoryId: cine }));
   assert.throws(() => deleteCategory(h.model, ocio), /tiene subcategorías/); assert.deepEqual([removal(h.model, cine).count, removal(h.model, cine).parent.name], [1, 'Ocio']); await h.do(deleteCategory(h.model, cine));
   assert.equal(h.p.getTransactions()[0].categoryId, ocio); assert.equal(h.p.list('CategoryRules')[0].categoryId, ocio); assert.equal(h.p.list('RecurringExpenses')[0].categoryId, ocio); assert.equal(h.p.getBudgets().length, 0); assert.throws(() => deleteCategory(h.model, ocio), /1 movimiento/);
+});
+test('unir dos categorías conserva movimientos, reglas y subcategorías, y no duplica límites', async () => {
+  const h = await family('2027-02-20'), ocio = h.cat('Ocio'), hijos = h.cat('Hijos'), ropa = h.cat('Ropa'), cineA = await h.sub('Cine', 'Ocio'), cineB = await h.sub('Cine', 'Hijos'), solo = await h.sub('Museos', 'Ocio'); await h.move(eur(7), '2027-02-10', ropa); h.at('2027-03-02'); await closePeriod(h.p, h.model, 0);
+  await h.move(eur(10), '2027-03-01', ocio); await h.move(eur(20), '2027-03-01', cineA); await h.do(saveBudget(h.model, { categoryId: ocio, amount: eur(90) })); await h.do(saveBudget(h.model, { categoryId: hijos, amount: eur(50) })); await h.do(saveBudget(h.model, { categoryId: solo, amount: eur(15) })); await h.do(saveCategoryRule(h.model, { id: newId(), pattern: 'Filmoteca', categoryId: cineA }));
+  const spent = h.now.expense; await h.do(joinCategories(h.model, ocio, hijos)); const tree = categoryTree(h.model.data.categories); assert.equal(h.cat('Ocio'), undefined); assert.equal(tree.label(solo), 'Hijos › Museos'); assert.equal(h.p.get('Categories', cineA), null); assert.equal(h.p.list('CategoryRules')[0].categoryId, cineB);
+  assert.equal(h.now.expense, spent); assert.deepEqual([budget(h, hijos).limit, budget(h, hijos).spent, budget(h, solo).limit], [eur(50), eur(30), eur(15)]); assert.throws(() => joinCategories(h.model, ropa, hijos), /meses ya cerrados/); assert.throws(() => joinCategories(h.model, hijos, h.cat('Sueldo')), /no se pueden/); assert.throws(() => joinCategories(h.model, hijos, h.cat('Museos')), /subcategorías/);
 });
 test('un mes cerrado no cambia al reorganizar categorías', async () => {
   const h = await family('2027-02-20'), ocio = h.cat('Ocio'), cine = await h.sub('Cine', 'Ocio'); await h.do(saveBudget(h.model, { categoryId: cine, amount: eur(50) })); await h.move(eur(30), '2027-02-10', cine); h.at('2027-03-02'); await closePeriod(h.p, h.model, 0);
@@ -73,6 +79,11 @@ test('lista de presupuesto: aprovecha las categorías que ya hay y no duplica al
   const limit = n => budget(h, h.cat(n))?.limit; assert.deepEqual(['Hogar', 'Alquiler plaza', 'Coche', 'Gasolina', 'Revisión (pago anual)', 'Varios', 'Ropa', 'Nómina'].map(limit), [14000, 10000, 6000, 6000, undefined, 3000, 3000, undefined]); assert.equal(h.p.list('Reserves')[0].monthlyAmount, 1550); assert.equal(h.now.available, eur(-20), 'apartar en una reserva sigue siendo decisión vuestra');
   assert.throws(() => loadBudgetList(h.model, blocks()), /ya está en la app/); const again = blocks(); again[0].lines[1].amount = 4500; await h.do(loadBudgetList(h.model, again).changes); assert.equal(limit('Luz'), 4500); assert.equal(limit('Hogar'), 14500); assert.equal(h.p.getBudgets().filter(b => b.categoryId === home).length, 1);
 });
+test('lista de presupuesto: repetir una revisión que ya se guardó, o pedir como nueva una que existe, no da error ni duplica', async () => {
+  const h = await family(), blocks = mergeList(h.model, readBudgetList(LIST)); await h.do(loadBudgetList(h.model, blocks).changes); const before = h.p.list('Categories').length; assert.throws(() => loadBudgetList(h.model, blocks), /ya está en la app/);
+  const more = blocks.map(b => b.name === 'Hogar' ? { ...b, mode: 'new', id: null, lines: [...b.lines, { name: 'Muebles', amount: null, what: 'none' }] } : b); await h.do(loadBudgetList(h.model, more).changes); assert.equal(h.p.list('Categories').length, before + 1); assert.equal(categoryTree(h.model.data.categories).label(h.cat('Muebles')), 'Hogar › Muebles');
+  assert.equal(readBudgetList(`${LIST}\n\n${LIST}`).length, 5, 'pegada dos veces');
+});
 test('lista de presupuesto: lo que ya está en la app manda sobre la lista', async () => {
   const h = await family(), of = n => budget(h, h.cat(n))?.limit, merge = text => mergeList(h.model, readBudgetList(text)); await h.do(loadBudgetList(h.model, merge('Transporte\nGasolina 60\nPeajes 10\nRevisión anual 15')).changes);
   await h.do(saveBudget(h.model, { categoryId: h.cat('Gasolina'), amount: 9000 })); await h.do(saveBudget(h.model, { categoryId: h.cat('Transporte'), amount: 12000 })); const r = h.p.list('Reserves')[0]; await h.p.save('Reserves', { ...r, monthlyAmount: 2200 });
@@ -86,5 +97,5 @@ test('lista sin importes: solo crea categorías y subcategorías, también de in
 });
 test('lista de presupuesto: avisa de lo que no se puede cargar', async () => {
   const h = await family(), load = (text, fix = b => b) => () => loadBudgetList(h.model, fix(mergeList(h.model, readBudgetList(text))));
-  assert.throws(load('Ocio\nCine 10\nCine 20'), /dos veces/); assert.throws(load('Ocio 10\n\nOcio 20', b => b.map(x => ({ ...x, mode: 'use', id: h.cat('Ocio') }))), /dos bloques/); assert.throws(load('Ocio\nCine', b => { b[0].lines[0].what = 'limit'; return b; }), /importe/);
+  assert.throws(load('Ropa\n\nOcio\nCine 10\nCine 20'), e => /dos veces en «Ocio»/.test(e.message) && e.at === 'what-1-1'); assert.throws(load('Ocio 10\n\nOcio 20', b => b.map(x => ({ ...x, mode: 'use', id: h.cat('Ocio') }))), /dos bloques/); assert.throws(load('Ocio\nCine', b => { b[0].lines[0].what = 'limit'; return b; }), /importe/);
 });

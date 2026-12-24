@@ -51,6 +51,7 @@ Límite mensual por categoría o subcategoría, con excepciones para un periodo 
 - Hay dos niveles: categoría y subcategoría. Un movimiento apunta a una sola, la más concreta.
 - El límite de una categoría incluye el gasto de sus subcategorías.
 - Si una subcategoría y su categoría tienen límite, el de la subcategoría está dentro del otro: se vigila aparte, pero no se suma otra vez en los totales ni en la previsión.
+- Dos categorías con el mismo nombre en el mismo sitio no se admiten: se dice cuál es la otra y se pueden unir. Al unirlas, los movimientos, reglas, gastos fijos, límites y subcategorías pasan a la que queda, que conserva su límite si lo tenía.
 - Al borrar una subcategoría, sus movimientos, reglas y gastos fijos pasan a su categoría. No se puede si se usa en un mes cerrado. Una categoría principal en uso no se borra: se cambia de nombre o se pone dentro de otra.
 - Cambiar nombres o mover categorías solo cambia cómo se agrupa el gasto. Los importes de un mes cerrado no cambian.
 

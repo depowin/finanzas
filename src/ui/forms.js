@@ -13,7 +13,7 @@ import { newId } from '../data/schema.js';
 import { budgetDateFor, checkBalance, reserveBalance, saveAccount, saveMovement } from '../usecases/movements.js';
 import { contribute, release, saveReserve, useSavings } from '../usecases/reserves.js';
 import { nextDate, saveBudget, saveManualPeriod, savePeriodType, saveRule } from '../usecases/planning.js';
-import { addSubs, recategorize, saveCategory, twins, usualSubs } from '../usecases/categories.js';
+import { addSubs, recategorize, sameName, saveCategory, twins, usualSubs } from '../usecases/categories.js';
 import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../usecases/budget-list.js';
 import { nextToClose, reopenPeriod } from '../usecases/closing.js';
 import { saveCategoryRule } from '../usecases/importing.js';
@@ -26,7 +26,7 @@ const select = (label, name, list, value) => html`<label>${label}<select name="$
 const amountField = (label, name, cents, required = true) => field(label, name, html`inputmode="text" autocomplete="off" placeholder="0,00" ${required ? 'required' : ''} value="${cents === null || cents === undefined ? '' : moneyInput(cents)}"`);
 const check = (name, label, on) => html`<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
 const form = (title, body, save = 'Guardar', extra = '') => html`<h2 id="dlg-t">${title}</h2><form id="form">${body}<p class="neg" role="alert" id="form-error"></p><div class="acts"><button class="btn main">${save}</button><button type="button" class="btn" data-do="close">Cancelar</button>${extra}</div></form>`;
-const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); if (!t && empty !== undefined) return empty; const c = parseMoney(t); if (c === null) throw new AppError('Escribe el importe como 1234,56.'); return c; };
+const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); if (!t && empty !== undefined) return empty; const c = parseMoney(t); if (c === null) throw new AppError('Escribe el importe como 1234,56.', { at: name }); return c; };
 const text = (f, name) => String(f.get(name) ?? '').trim();
 const active = s => s.accounts.filter(a => a.status === 'active');
 /** Cuenta propuesta: la última usada o la primera bancaria. */
@@ -43,12 +43,14 @@ export const fill = (select, list) => { const old = select.value; render(select,
 export function fillSubs(s, f) { const root = f.elements.categoryId.value; fill(f.elements.subId, subChoices(s, root)); f.elements.subId.disabled = !root; }
 /** Pone las categorías de un tipo y, si se indica, deja elegida una. */
 export function fillCategories(s, f, kind, id) { fill(f.elements.categoryId, rootChoices(s, kind)); if (id !== undefined) f.elements.categoryId.value = s.tree.root(id) ?? ''; fillSubs(s, f); if (id && s.tree.parent(id)) f.elements.subId.value = id; }
-/** Lo elegido en esos campos: { id, name, changes }, con las categorías que haya que crear. */
+/** Lo elegido en esos campos: { id, name, changes }, con las categorías que haya que crear. Si la «nueva» ya existe, se usa la que hay. */
 function categoryFrom(s, f, kind) {
-  let root = f.get('categoryId') || null, id = f.get('subId') || root, fresh = null; const changes = [];
-  if (root === NEW) { fresh = { id: newId(), name: text(f, 'newCategory'), kind, parentId: null }; changes.push(...saveCategory(s.model, fresh)); root = fresh.id; if (id === NEW && f.get('subId') !== NEW) id = root; }
-  if (f.get('subId') === NEW && root) { const sub = { id: newId(), name: text(f, 'newSub'), kind, parentId: root }; changes.push(...saveCategory(s.model, sub, fresh)); id = sub.id; }
-  return { id, name: changes.at(-1)?.record.name ?? s.category(id)?.name, changes };
+  const changes = [], add = (field, parentId, fresh) => {
+    const record = { id: newId(), name: text(f, field), kind, parentId }, known = record.name && sameName(s.model, record); if (known) return known;
+    try { changes.push(...saveCategory(s.model, record, fresh)); } catch (e) { e.at = field; throw e; } return record;
+  };
+  const main = f.get('categoryId'), sub = f.get('subId'), root = main === NEW ? add('newCategory', null) : s.category(main) ?? null, last = root && sub === NEW ? add('newSub', root.id, root) : root && s.category(sub) || root;
+  return { id: last?.id ?? null, name: last?.name, changes };
 }
 
 /** La lista tal como está en la revisión. */

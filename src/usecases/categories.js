@@ -8,13 +8,21 @@ import { plain } from '../import/values.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 
+const count = (n, one, many) => n ? [`${n} ${n === 1 ? one : many}`] : [];
+/** La que ya tiene ese nombre en ese sitio: principal del mismo tipo o subcategoría de la misma categoría. */
+export function sameName({ data: { categories } }, { id, name, kind, parentId = null }) { const tree = categoryTree(categories); return categories.find(c => c.id !== id && c.kind === kind && tree.parent(c.id) === (parentId || null) && plain(c.name) === plain(name)) ?? null; }
+/** Dónde está una categoría y qué tiene, para poder encontrarla. */
+function whereIs(model, c) {
+  const tree = categoryTree(model.data.categories), parent = model.data.categories.find(x => x.id === tree.parent(c.id)), has = [...count(tree.subs(c.id).length, 'subcategoría', 'subcategorías'), ...count(model.data.transactions.filter(t => t.categoryId === c.id).length, 'movimiento', 'movimientos')];
+  return `${parent ? `dentro de «${parent.name}»` : c.kind === 'income' ? 'en Ingresos' : 'en Gastos'}${has.length ? `, con ${has.join(' y ')}` : ''}`;
+}
 /** record: { id, version?, name, kind, parentId }. fresh: categoría principal que se crea en la misma operación. */
 export function saveCategory(model, record, fresh = null) {
-  const { categories } = model.data, tree = categoryTree(categories), parentId = record.parentId || null, parent = parentId && (fresh?.id === parentId ? fresh : categories.find(c => c.id === parentId)), same = c => c.id !== record.id && c.kind === record.kind && tree.parent(c.id) === parentId && plain(c.name) === plain(record.name);
-  if (!record.name) throw new AppError(parentId ? 'Escribe el nombre de la subcategoría.' : 'Escribe el nombre de la categoría.');
-  if (parentId && (!parent || parentId === record.id || parent.kind !== record.kind || tree.parent(parentId))) throw new AppError('Elige una categoría principal.');
-  if (parentId && tree.subs(record.id).length) throw new AppError('Esta categoría tiene subcategorías, así que no puede ir dentro de otra.');
-  if (categories.some(same)) throw new AppError(parentId ? `«${parent.name}» ya tiene una subcategoría con ese nombre.` : 'Ya existe una categoría con ese nombre.');
+  const { categories } = model.data, tree = categoryTree(categories), parentId = record.parentId || null, parent = parentId && (fresh?.id === parentId ? fresh : categories.find(c => c.id === parentId)), same = sameName(model, { ...record, parentId });
+  if (!record.name) throw new AppError(parentId ? 'Escribe el nombre de la subcategoría.' : 'Escribe el nombre de la categoría.', { at: 'name' });
+  if (parentId && (!parent || parentId === record.id || parent.kind !== record.kind || tree.parent(parentId))) throw new AppError('Elige una categoría principal.', { at: 'place' });
+  if (parentId && tree.subs(record.id).length) throw new AppError(`«${record.name}» tiene subcategorías, así que no puede ir dentro de otra.`, { at: 'place' });
+  if (same) throw new AppError(`Ya existe «${same.name}» ${whereIs(model, same)}.`, { at: 'name', clash: same.id });
   return [change('Categories', { ...record, parentId })];
 }
 
@@ -31,6 +39,19 @@ export function deleteCategory(model, id) {
   if (moves.some(t => periodOf(model.periods, t.budgetDate)?.closed)) throw new AppError(`«${record.name}» se usa en meses ya cerrados, así que no se puede borrar. Puedes cambiarle el nombre.`);
   const [incomes, fixed, rules] = rest, to = table => x => change(table, { ...x, categoryId: parentId });
   return [...moves.map(to('Transactions')), ...incomes.map(to('IncomeRules')), ...fixed.map(to('RecurringExpenses')), ...rules.map(to('CategoryRules')), ...budgets.filter(b => b.categoryId === id).map(b => gone('Budgets', b)), gone('Categories', record)];
+}
+
+/** Une una categoría con otra: lo que era de la primera pasa a la segunda y la primera desaparece. Si las dos tienen límite, queda el de la segunda. */
+export function joinCategories(model, fromId, toId) {
+  const { categories, budgets } = model.data, tree = categoryTree(categories), from = categories.find(c => c.id === fromId), to = categories.find(c => c.id === toId), subs = tree.subs(fromId);
+  if (!from || !to || from === to || from.kind !== to.kind) throw new AppError('Esas dos categorías no se pueden unir.');
+  if (subs.length && tree.parent(toId)) throw new AppError(`«${from.name}» tiene subcategorías. Cámbialas de sitio antes de unirla.`);
+  const [moves, incomes, fixed, rules] = usesOf(model, fromId); if (moves.some(t => periodOf(model.periods, t.budgetDate)?.closed)) throw new AppError(`«${from.name}» se usa en meses ya cerrados, así que no se puede unir. Puedes cambiarle el nombre.`);
+  const moved = table => x => change(table, { ...x, categoryId: toId }), limits = budgets.filter(b => b.categoryId === fromId), taken = new Set(budgets.filter(b => b.categoryId === toId).map(b => b.periodId ?? ''));
+  return [...moves.map(moved('Transactions')), ...incomes.map(moved('IncomeRules')), ...fixed.map(moved('RecurringExpenses')), ...rules.map(moved('CategoryRules')),
+    ...limits.map(b => taken.has(b.periodId ?? '') ? { table: 'Budgets', op: 'delete', record: { id: b.id, version: b.version } } : change('Budgets', { ...b, categoryId: toId })),
+    ...subs.flatMap(x => { const twin = tree.subs(toId).find(y => plain(y.name) === plain(x.name)); return twin ? joinCategories(model, x.id, twin.id) : [change('Categories', { ...x, parentId: toId })]; }),
+    { table: 'Categories', op: 'delete', record: { id: from.id, version: from.version } }];
 }
 
 const USUAL = {
