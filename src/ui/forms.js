@@ -2,7 +2,7 @@
 import { html } from './html.js';
 import { FREQUENCY } from './plan.js';
 import { button, PERIOD, sums } from './common.js';
-import { icon } from './drawings.js';
+import { icon, jar } from './drawings.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { formatDate } from '../domain/dates.js';
 import { periodOf } from '../domain/periods.js';
@@ -79,6 +79,10 @@ export const FORMS = {
     },
     draft: (s, { kind, rule: r }) => ({ kind, ...(r ? { id: r.id, version: r.version } : { id: newId() }) }),
     save: (s, f, { kind, ...d }) => ({ changes: saveRule(s.model, kind, { ...d, name: text(f, 'name'), amount: cents(f, 'amount'), frequency: f.get('frequency'), next: f.get('next'), endDate: f.get('endDate') || null, accountId: f.get('accountId'), categoryId: f.get('categoryId') || null, ...(kind === 'income' ? { userId: f.get('userId') || null } : { reserveId: f.get('reserveId') || null }) }), message: kind === 'income' ? 'Ingreso fijo guardado' : 'Gasto fijo guardado' })
+  },
+  'new-jar': {
+    open: () => html`<h2 id="dlg-t">Nuevo tarro</h2><div class="kinds">${[['reserve', 'Reserva', 'Para ir ahorrando: vacaciones, el coche, un seguro. Se llena cuando aportáis dinero.', 0.45, 'vacaciones'], ['budget', 'Presupuesto', 'Un límite para gastar al mes: comida, ocio, ropa. Empieza lleno y baja al gastar.', 0.8, 'super']].map(([act, name, what, level, symbol]) => button(html`${jar(66, 76, level, act === 'reserve' ? '#19c3b2' : '#8be28b', symbol)}<span><b>${name}</b><small class="dim">${what}</small></span>`, act, {}, 'kind'))}</div><div class="acts">${button('Cancelar', 'close')}</div>`,
+    draft: () => ({})
   },
   budget: {
     open(s, { categoryId, amount, index }) {

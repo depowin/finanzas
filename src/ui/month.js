@@ -1,6 +1,6 @@
 // Pantallas que se recorren mes a mes: Inicio, Movimientos y Presupuestos.
 import { html } from './html.js';
-import { bills, icon, jar, look, pig, shelfOfJars } from './drawings.js';
+import { bills, icon, jar, look, newJar, pig, shelfOfJars } from './drawings.js';
 import { button, head, money, movementRow, short, sums, top, euros } from './common.js';
 import { monthBar, pager } from './pager.js';
 import { formatMoney } from '../domain/money.js';
@@ -11,6 +11,7 @@ export const freeLevel = r => { const base = r.income + r.expected + r.savingsTr
 const chunk = (list, n) => list.length ? [list.slice(0, n), ...chunk(list.slice(n), n)] : [];
 const some = rows => rows.filter(([, v, always]) => v || always).map(([a, b, , last]) => [a, b, last]);
 
+const SHOWN = 6;
 export function shelves(s, i) {
   const { model } = s, r = model.result(i), now = i === model.current, p = model.periods[i], next = (model.periods[i + 1] ?? model.next).name.toLowerCase(), free = now ? 'Disponible hoy' : 'Quedó disponible';
   const sub = now ? `${formatMoney(r.projected)} a fin de mes` : r.available < 0 ? 'Se cubrió con el ahorro' : `Pasó al ahorro en ${next}`;
@@ -21,14 +22,21 @@ export function shelves(s, i) {
     total: [r.shift > 0 ? 'Lo adelantado ya está cobrado, pero es de otro mes' : r.shift < 0 ? 'Hay movimientos de este mes que el banco registró en otro' : 'Suma de todo lo que hay en la estantería', some([[free, r.available, 1], ['Comprometido', r.committed], ['Reservas', r.reserved, 1], ['Ahorro acumulado', r.saved, 1], [r.shift > 0 ? 'Adelantado' : 'De otro mes', r.shift], ['Dinero total', r.total, 1, 1], ['De ello, no disponible al momento', r.illiquid], ['En camino entre cuentas', r.transit]])]
   };
   const jars = r.reserves.filter(x => x.now || x.open || (now && x.status === 'active'));
-  jars.forEach(x => { why[`r-${x.id}`] = [x.targetAmount ? `Objetivo de ${euros(x.targetAmount)}` : 'Sin objetivo', some([['Al empezar el mes', x.open, 1], ['Aportado este mes', x.added, 1], ['Gastado', -x.used], ['Hay en el tarro', x.now, 1, 1]])]; });
+  jars.forEach(x => { why[`r-${x.id}`] = [x.targetAmount ? `Objetivo de ${euros(x.targetAmount)}` : 'Sin objetivo', some([['Al empezar el mes', x.open, 1], ['Aportado este mes', x.added, 1], ['Gastado', -x.used], ['Hay en el tarro', x.now, 1, 1]]), now && s.canEdit && x.status === 'active' && button('Mover dinero', 'reserve-move', { id: x.id, aria: `Mover dinero de ${x.name}` })]; });
+  // Los presupuestos van bajo el total: son límites de gasto, no dinero apartado. Si hay muchos, salen los más apurados.
+  const name = x => s.category(x.categoryId)?.name ?? 'Categoría borrada', used = x => x.limit ? x.left / x.limit : 0, tight = r.budgets.length > SHOWN ? r.budgets.slice().sort((a, c) => used(a) - used(c)).slice(0, SHOWN) : r.budgets;
+  tight.forEach(x => { why[`b-${x.categoryId}`] = ['', some([['Límite del mes', x.limit, 1], ['Gastado', -x.spent, 1], ['Pendiente de pagar', -x.wait], [x.left < 0 ? 'De más' : now ? 'Queda' : 'Sobró', Math.abs(x.left), 1, 1]]), s.canEdit && !p.closed && button('Cambiar límite', 'budget', { id: x.categoryId, aria: `Cambiar el límite de ${name(x)}` })]; });
   const b = (k, pic, label, cls = '') => html`<button type="button" class="${cls}" data-layer="${k}" aria-expanded="${s.open === k}"><span class="pic">${pic}</span><span class="lb">${label}</span></button>`;
-  const detail = keys => { const k = keys.find(x => x === s.open); return k && html`<div class="why">${why[k][0] && html`<p class="dim">${why[k][0]}</p>`}${sums(why[k][1])}</div>`; };
-  const symbol = x => look(x.name);
+  const detail = keys => { const k = keys.find(x => x === s.open); return k && html`<div class="why">${why[k][0] && html`<p class="dim">${why[k][0]}</p>`}${sums(why[k][1])}${why[k][2]}</div>`; };
+  const symbol = x => look(x.name), create = now && s.canEdit && html`<button type="button" data-do="new-jar" aria-haspopup="dialog"><span class="pic">${newJar(82, 92)}</span><span class="lb">Nuevo tarro</span></button>`;
+  // El tarro por estrenar ocupa el primer hueco libre; con las baldas llenas queda como botón debajo.
+  const room = jars.length % 3 || !jars.length ? 'reserves' : tight.length % 3 ? 'budgets' : 'below', racks = chunk(jars, 3); if (!racks.length && create) racks.push([]);
   return html`<div class="shelf s1" style="--h:136px">${b('free', jar(112, 128, freeLevel(r), '#ff7a45'), html`${free}${money(r.available)}<small>${sub}</small>`, 'free')}</div>${detail(['free'])}
-    ${chunk(jars, 3).map(row => html`<div class="shelf s3" style="--h:96px">${row.map(x => b(`r-${x.id}`, jar(82, 92, x.targetAmount ? x.now / x.targetAmount : x.now > 0 ? 0.6 : 0, symbol(x).color, symbol(x).icon), html`${x.name}${short(x.now)}`))}</div>${detail(row.map(x => `r-${x.id}`))}`)}
+    ${racks.map((row, k) => html`<div class="shelf s3" style="--h:96px">${row.map(x => b(`r-${x.id}`, jar(82, 92, x.targetAmount ? x.now / x.targetAmount : x.now > 0 ? 0.6 : 0, symbol(x).color, symbol(x).icon), html`${x.name}${short(x.now)}`))}${room === 'reserves' && k === racks.length - 1 && create}</div>${detail(row.map(x => `r-${x.id}`))}`)}
     <div class="shelf s2" style="--h:96px">${b('due', bills(), html`Comprometido${money(r.committed)}`)}${b('save', pig(), html`Ahorro acumulado${money(r.saved)}`)}</div>${detail(['due', 'save'])}
-    <button type="button" class="sumline" data-layer="total" aria-expanded="${s.open === 'total'}"><span>${p.closed ? 'Dinero total al cierre' : now ? 'Dinero total' : 'Dinero total a fin de mes'}${r.shift ? html`<small>${r.shift > 0 ? `Incluye ${euros(r.shift)} adelantados de otro mes` : `Descuenta ${euros(-r.shift)} de otro mes`}</small>` : ''}</span>${money(r.total)}</button>${detail(['total'])}`;
+    <button type="button" class="sumline" data-layer="total" aria-expanded="${s.open === 'total'}"><span>${p.closed ? 'Dinero total al cierre' : now ? 'Dinero total' : 'Dinero total a fin de mes'}${r.shift ? html`<small>${r.shift > 0 ? `Incluye ${euros(r.shift)} adelantados de otro mes` : `Descuenta ${euros(-r.shift)} de otro mes`}</small>` : ''}</span>${money(r.total)}</button>${detail(['total'])}
+    ${tight.length > 0 && html`<div class="limits">${head('Presupuestos', html`<a href="#presupuestos">${tight.length < r.budgets.length ? `Ver los ${r.budgets.length}` : 'Ver todos'}</a>`)}<p class="dim">Límites para gastar este mes, no dinero aparte.</p>${chunk(tight, 3).map((row, k, all) => html`<div class="shelf s3" style="--h:96px">${row.map(x => { const l = look(name(x)); return b(`b-${x.categoryId}`, jar(82, 92, Math.max(0, x.left) / x.limit, l.color, l.icon, x.left < 0 ? 0 : x.wait / x.limit), html`${name(x)}${x.left < 0 ? html`<span class="num neg">${euros(-x.left)} de más</span>` : html`<small>${now ? 'Quedan' : 'Sobraron'}</small>${short(x.left)}`}`); })}${room === 'budgets' && k === all.length - 1 && create}</div>${detail(row.map(x => `b-${x.categoryId}`))}`)}</div>`}
+    ${room === 'below' && create && html`<p class="below">${button('Nuevo tarro', 'new-jar')}</p>`}`;
 }
 
 const flow = r => { const m = Math.max(r.income, r.expense, 1), line = (name, v, color) => html`<div><div class="l"><span>${name}</span>${money(v)}</div><div class="bar"><i style="width:${Math.max(0, v) / m * 100}%;background:var(${color})"></i></div></div>`; return html`<div class="flow">${line('Ingresos', r.income, '--jade')}${line('Gastos', r.expense, '--red')}<p class="result"><span>Ahorro generado</span>${money(r.saving, r.saving < 0 ? 'neg' : 'pos')}</p></div>`; };
