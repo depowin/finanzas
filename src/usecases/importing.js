@@ -6,6 +6,7 @@ import { periodOf } from '../domain/periods.js';
 import { plain } from '../import/values.js';
 import { realPayee } from '../import/classify.js';
 import { budgetDateFor, reserveBalance } from './movements.js';
+import { leftAlone } from './transfers.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
 
@@ -53,6 +54,9 @@ export function undoImport(provider, model, batchId) {
     if (row.version === 1) { gone.add(row.id); changes.push({ table: 'Transactions', op: 'delete', record: { id: row.id, version: now.version } }); }
     else { const before = provider.rows.Transactions.find(r => r.id === row.id && r.version === row.version - 1); touch(before.budgetDate); changes.push({ table: 'Transactions', op: 'update', record: { ...before, version: now.version } }); }
   }
+  // Si lo que se deshace era una parte de un movimiento entre cuentas, la otra vuelve a ser lo que era.
+  const after = new Map(changes.filter(c => c.table === 'Transactions').map(c => [c.record.id, c])), all = model.data.transactions.filter(t => t.transferId), stays = t => !after.has(t.id) || after.get(t.id).record.transferId === t.transferId;
+  for (const t of all) if (!after.has(t.id) && all.some(x => x.transferId === t.transferId && x !== t && !stays(x))) { touch(t.budgetDate); const c = leftAlone(provider, t); if (c.op === 'delete') gone.add(t.id); changes.push(c); }
   for (const row of provider.rows.Accounts.filter(r => r.commitId === batch.commitId && r.version > 1)) {
     const now = provider.get('Accounts', row.id), before = provider.rows.Accounts.find(r => r.id === row.id && r.version === row.version - 1); if (!now || now.openingDate !== row.openingDate || now.openingBalance !== row.openingBalance) continue;
     if (model.data.transactions.some(t => t.accountId === row.id && t.bankDate && t.bankDate < before.openingDate && !gone.has(t.id))) throw new AppError(`«${now.name}» tiene otros movimientos anteriores al ${formatDate(before.openingDate)}. Deshaz antes las importaciones más recientes.`);

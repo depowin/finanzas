@@ -27,7 +27,10 @@ export function saveMovement(model, input) {
   if (input.type === 'transfer') {
     if (input.accountId === input.toAccountId) throw new AppError('Elige dos cuentas distintas.'); assertAccount(model, input.toAccountId, input.posted && input.date);
     const pair = old ? data.transactions.filter(t => t.transferId === old.transferId) : [], transferId = old?.transferId ?? newId(), out = pair.find(t => t.amount < 0), into = pair.find(t => t.amount > 0);
-    const leg = (prev, accountId, amount) => change('Transactions', { ...(prev ?? { id: newId() }), ...common, type: 'transfer', transferId, accountId, amount, description: input.description || 'Transferencia propia', categoryId: null });
+    pair.forEach(t => assertOpen(model, t.budgetDate));
+    // Cada parte puede tener su fecha y su texto del banco: solo cambia lo que se ha cambiado en el formulario.
+    const shown = { ...common, description: input.description || 'Transferencia propia' }, own = prev => Object.fromEntries(Object.entries(shown).map(([k, v]) => [k, prev && v === (old[k] ?? null) ? prev[k] : v]));
+    const leg = (prev, accountId, amount) => change('Transactions', { ...(prev ?? { id: newId() }), ...own(prev), type: 'transfer', transferId, accountId, amount, categoryId: null });
     return [leg(out, input.accountId, -input.amount), leg(into, input.toAccountId, input.amount)];
   }
   const id = input.id ?? newId(), amount = input.type === 'income' || input.refund ? input.amount : -input.amount;

@@ -1,7 +1,7 @@
 // Cuentas, los movimientos de una cuenta e Inversiones, que van aparte de los movimientos del banco.
 import { html } from './html.js';
 import { icon, TINT } from './drawings.js';
-import { button, edit, head, money, movementRow, sums, top } from './common.js';
+import { button, edit, head, money, movementRow, ownPairs, sums, top } from './common.js';
 import { monthBar, pager } from './pager.js';
 import { formatDate, shortDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
@@ -23,7 +23,7 @@ function accountsView(s) {
   const { model } = s, r = model.result(model.current), banks = active(s, false), invest = active(s, true), moves = s.transfers().filter(t => !s.invested(t));
   return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide"><p class="total"><span>En todas las cuentas</span>${money(total(model.accounts))}</p>${hint(s)}<ul class="accs">${banks.map(a => card(s, a))}${invest.length > 0 && html`<li><a class="acc" href="#inversiones"><span class="tile" style="--t:${TINT.investment}">${icon('investment')}</span><span><b>Inversiones</b><small class="dim">${invest.length === 1 ? invest[0].name : `${invest.length} cuentas`}</small></span>${money(total(invest))}</a></li>`}</ul>${shut(s, s.accounts.filter(a => a.status === 'closed' && a.type !== 'investment'))}</section>
     <section class="eq"><h2>${r.ok ? 'El saldo cuadra' : 'El saldo no cuadra'}</h2><p class="dim lead">Lo que hay en las cuentas coincide con lo que veis en la estantería.</p>${sums([['Disponible hoy', r.available], ['Comprometido', r.committed], ['Reservas', r.reserved], ['Ahorro acumulado', r.saved], ...(r.shift ? [['De otro mes', r.shift]] : []), ['Dinero total', r.total, 1], ...(r.transit ? [['De ello, en camino entre cuentas', r.transit]] : [])])}</section>
-    <section>${head('Entre cuentas propias', s.canEdit && s.accounts.filter(a => a.status === 'active').length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
+    <section>${head('Entre cuentas propias', s.canEdit && s.accounts.filter(a => a.status === 'active').length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${ownPairs(s)}${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
 }
 
 const row = (s, t) => movementRow(s, t, { id: s.shown(t), own: true });

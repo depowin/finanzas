@@ -9,7 +9,7 @@ Todo se lee en el dispositivo. El archivo y la foto no se envían ni se guardan;
 3. **Comprobar** (`statement.js`). Saldo inicial + movimientos = saldo final. Si no cuadra, la app dice por cuánto y dónde, y pide compararlo con el original antes de guardar. Si el archivo no trae saldo, lo dice.
 4. **Comparar** con lo anotado (`match.js`) y proponer categoría (`classify.js`).
 5. **Revisar.** Nada se guarda sin pulsar «Guardar». Antes de escribir se relee el documento, por si otra persona ha importado lo mismo.
-6. **Guardar** en una sola operación (`src/usecases/importing.js`). «Deshacer» borra lo añadido y devuelve lo unido a como estaba.
+6. **Guardar** en una sola operación (`src/usecases/importing.js`). «Deshacer» borra lo añadido y devuelve lo unido a como estaba. Si era una parte de un movimiento entre cuentas, la otra vuelve a contar por su lado.
 
 ## Qué pasa con cada fila
 
@@ -28,7 +28,7 @@ Todo se lee en el dispositivo. El archivo y la foto no se envían ni se guardan;
 | De un mes cerrado | Desmarcada. Si se marca, cuenta para el primer mes abierto |
 | Cualquier otra | Nueva |
 
-La persona puede deshacer cualquier emparejamiento con «No es el mismo» o indicar uno que la app no vio.
+La persona puede deshacer cualquier emparejamiento con «No es el mismo» o indicar uno que la app no vio. Si dos partes ya se guardaron como gasto e ingreso, se unen después desde la app (ver FINANCIAL_RULES.md).
 
 ## Traer el historial
 

@@ -8,6 +8,7 @@ import { formatDate, today } from './domain/dates.js';
 import { buildModel, readData } from './domain/model.js';
 import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
+import { splitTransfer } from './usecases/transfers.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
 import { deleteCategory, joinCategories, removal } from './usecases/categories.js';
@@ -19,7 +20,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { FORMS, fill, fillCategories, fillSubs, periodChoices, reviewTotals } from './ui/forms.js';
+import { FORMS, fill, fillCategories, fillSubs, otherHint, periodChoices, reviewTotals } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { settle } from './ui/swipe.js';
@@ -119,6 +120,8 @@ const ACTIONS = {
   movement: b => { const t = s.find(b.dataset.id); if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
   skip: b => { const t = s.find(b.dataset.id); return confirm(`¿Quitar «${t.description}» de lo previsto esta vez?`) && change(() => skipOccurrence(t), 'Quitado de lo previsto'); },
   'delete-movement': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Borrar la transferencia en las dos cuentas?' : `¿Borrar «${t.description}»?`) && change(() => deleteMovement(s.model, t.id), 'Movimiento borrado', true); },
+  'own-pairs': () => openForm('own-pairs', {}),
+  'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
   balance: b => openForm('balance', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
   'delete-account': b => erase('Accounts', b.dataset.id, 'Cuenta borrada'),
@@ -137,7 +140,7 @@ const ACTIONS = {
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
   'join-category': b => { const from = form.data.category, to = b.dataset.id; return confirm(`¿Unir «${s.label(from.id)}» con «${s.label(to)}»? Sus movimientos, límites y subcategorías pasarán a «${s.label(to)}».`) && change(() => joinCategories(s.model, from.id, to), 'Categorías unidas'); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form [name=sub]')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
@@ -161,6 +164,7 @@ function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s,
 /** Muestra solo los campos que corresponden a lo elegido. */
 function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); f.querySelectorAll('[data-new]').forEach(x => { x.hidden = f.elements[x.dataset.new].value !== 'new'; });
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('subId') || now.get('categoryId') || '') === twins.dataset.twins;
+  const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
 }
 /** Resumen de cada categoría de la lista que se está revisando: qué pasará con ella y su límite. */
@@ -256,6 +260,7 @@ document.addEventListener('change', e => {
   if (t.dataset.what) { const n = +t.dataset.what, more = choose(imp, n, t.value); review(`[data-what="${n}"]`); return more && say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); }
   if (f?.id === 'columns') { if (t.name === 'way') f.className = t.value; return; }
   if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
+  if (t.hasAttribute('aria-invalid')) { t.removeAttribute('aria-invalid'); $('.trouble')?.remove(); }
   if (t.name === 'type' && t.value !== 'transfer' && f.elements.subId) fillCategories(s, f, t.value);
   if (t.name === 'categoryId' && f.elements.subId) fillSubs(s, f);
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.

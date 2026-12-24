@@ -24,6 +24,11 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
 - **Ingreso y gasto** cuentan en el periodo de su fecha presupuestaria. La fecha del banco solo decide el saldo de la cuenta.
 - **Varios sueldos** son ingresos independientes, cada uno con su fecha e importe.
 - **Transferencia entre cuentas propias:** dos filas con el mismo `transferId`. Nunca es ingreso ni gasto. Si solo ha llegado una parte, el resto aparece «en camino».
+- **Un gasto y un ingreso que eran el mismo dinero:** se unen en una transferencia desde el propio movimiento («Entre cuentas») o al revisar las parejas que propone la app. Se conservan las dos filas con su cuenta, fecha e importe, así que ningún saldo cambia; pierden la categoría y, si lo pagaba una reserva, el dinero vuelve a ella.
+  - Se proponen si tienen el mismo importe en dos cuentas y 5 días o menos de diferencia, desde 10 € o si su texto indica que es un traspaso. Nada se une sin marcarlo. Lo descartado no se vuelve a proponer (`Config`, clave `separados:<id>:<id>`).
+  - Si la otra parte no está anotada, se añade en la otra cuenta. Si esa cuenta empezó después, su saldo inicial ya lo cuenta: un movimiento importado queda como ajuste, sin tocar la otra cuenta.
+  - Se puede separar: cada parte recupera el tipo y la categoría que tenía, y se borra la que la app añadió. La reserva no se vuelve a usar sola.
+  - En un mes cerrado no se une ni se separa nada sin reabrirlo.
 - **Devolución:** gasto con signo positivo. Reduce el gasto de su categoría.
 - **Ajuste:** diferencia entre el saldo real y el calculado. Cambia el dinero disponible, pero no los ingresos, los gastos ni el ahorro generado.
 - **Cambio de valor:** el ajuste de una cuenta de inversión, o el dinero que llega de una cuenta propia que la app aún no llevaba. Va al ahorro acumulado y nunca a «Disponible hoy».

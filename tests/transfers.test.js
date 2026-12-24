@@ -1,0 +1,59 @@
+// Gastos e ingresos ya guardados que eran dinero entre cuentas propias. Todos los datos son inventados.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { deleteMovement, saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js';
+import { canSplit, joinPair, likelyPairs, moveBetween, otherSides, settlePairs, splitTransfer } from '../src/usecases/transfers.js'; import { importChanges, undoImport } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { contribute, saveReserve } from '../src/usecases/reserves.js'; import { saveRule } from '../src/usecases/planning.js';
+
+const eur = c => c * 100;
+async function family(today = '2027-03-17') {
+  const p = new MemoryProvider({ author: 'alba@example.com' }); await p.seed(); let day = today;
+  const h = { p, at: d => { day = d; }, get model() { return buildModel(readData(p), day); }, do: c => p.commit(c), id: n => p.getAccounts().find(a => a.name === n).id, cat: n => p.list('Categories').find(c => c.name === n)?.id, one: text => p.getTransactions().find(t => t.description === text), get now() { const m = h.model, r = m.result(m.current); assert.ok(r.ok); return r; }, saldo: n => h.model.accounts.find(a => a.name === n).balance };
+  for (const [name, type, openingDate] of [['Común', 'bank', '2027-02-01'], ['Ahorro', 'savings', '2027-02-01'], ['Nueva', 'bank', '2027-03-08']]) await p.save('Accounts', { name, type, openingBalance: eur(5000), openingDate, currency: 'EUR', liquid: true, status: 'active' });
+  h.move = (account, amount, date, description, more = {}) => h.do(saveMovement(h.model, { type: amount < 0 ? 'expense' : 'income', amount: Math.abs(amount), accountId: h.id(account), date, budgetDate: date, posted: true, description, ...more }));
+  h.plan = (account, rows, choices) => planImport(h.model, { accountId: h.id(account), choices, statement: { rows: rows.map(([date, payee, amount], n) => ({ n, date, payee, text: '', kind: '', amount })), from: rows[0][0], to: rows.at(-1)[0], opening: null, closing: null } });
+  h.load = async (account, rows, choices) => { const r = importChanges(h.model, h.plan(account, rows, choices)); await h.do(r.changes); return r.batchId; }; return h;
+}
+
+test('unir un gasto y un ingreso los saca del resultado sin tocar saldos, fechas ni el dinero total', async () => {
+  const h = await family(); await h.move('Común', -eur(200), '2027-03-10', 'Al otro lado', { categoryId: h.cat('Ocio') }); await h.move('Ahorro', eur(200), '2027-03-12', 'Recibido', { categoryId: h.cat('Otros ingresos') }); await h.move('Común', -eur(30), '2027-03-11', 'Cena');
+  const was = h.now, balances = JSON.stringify(h.model.accounts.map(a => a.balance)); assert.deepEqual([was.income, was.expense], [eur(200), eur(230)]);
+  await h.do(joinPair(h.model, h.one('Al otro lado'), h.one('Recibido'))); const r = h.now;
+  assert.deepEqual([r.income, r.expense, r.total, r.available, r.transit], [0, eur(30), was.total, was.available, 0]); assert.equal(JSON.stringify(h.model.accounts.map(a => a.balance)), balances);
+  assert.deepEqual([h.one('Al otro lado').bankDate, h.one('Recibido').bankDate], ['2027-03-10', '2027-03-12']); assert.equal(h.p.getTransactions().length, 3);
+  // Cambiar solo la nota no iguala las fechas ni los textos del banco.
+  const out = h.one('Al otro lado'); await h.do(saveMovement(h.model, { id: out.id, type: 'transfer', amount: eur(200), accountId: h.id('Común'), toAccountId: h.id('Ahorro'), date: '2027-03-10', budgetDate: '2027-03-10', posted: true, description: 'Al otro lado', notes: 'Para el verano' })); assert.deepEqual([h.one('Recibido').bankDate, h.one('Recibido').notes], ['2027-03-12', 'Para el verano']);
+  // Separar devuelve cada uno a lo que era y no se vuelve a proponer.
+  assert.ok(canSplit(h.p, h.model, h.one('Al otro lado'))); await h.do(splitTransfer(h.p, h.model, h.one('Al otro lado'))); assert.deepEqual([h.now.income, h.now.expense, h.one('Al otro lado').categoryId, h.one('Recibido').categoryId, h.one('Recibido').transferId], [eur(200), eur(230), h.cat('Ocio'), h.cat('Otros ingresos'), null]); assert.equal(likelyPairs(h.model).pairs.length, 0);
+  assert.deepEqual(otherSides(h.model, h.one('Al otro lado')).map(t => t.description), ['Recibido']); await h.do(joinPair(h.model, h.one('Al otro lado'), h.one('Recibido'))); await h.do(splitTransfer(h.p, h.model, h.one('Al otro lado'))); assert.equal(h.now.expense, eur(230));
+});
+test('no se unen importes distintos, la misma cuenta, lo ya unido ni un mes cerrado', async () => {
+  const h = await family('2027-02-20'); await h.move('Común', -eur(200), '2027-02-10', 'Febrero sale'); await h.move('Ahorro', eur(200), '2027-02-11', 'Febrero entra'); h.at('2027-03-17'); await closePeriod(h.p, h.model, 0);
+  await h.move('Común', -eur(90), '2027-03-10', 'Sale'); await h.move('Ahorro', eur(90), '2027-03-10', 'Entra'); await h.move('Ahorro', eur(80), '2027-03-10', 'Otro'); await h.move('Común', eur(90), '2027-03-10', 'Misma'); const join = (a, b) => () => joinPair(h.model, h.one(a), h.one(b));
+  assert.throws(join('Sale', 'Otro'), /no coinciden/); assert.throws(join('Sale', 'Misma'), /misma cuenta/); assert.throws(join('Febrero sale', 'Febrero entra'), /ya está cerrado/); assert.deepEqual([likelyPairs(h.model).pairs.length, likelyPairs(h.model).later], [1, 1]);
+  await h.do(join('Sale', 'Entra')()); assert.throws(join('Sale', 'Entra'), /ya no es un gasto/); assert.throws(join('Sale', 'Nada'), /ya no es un gasto|ya no existe/);
+});
+test('las parejas se proponen una sola vez cada una, la más próxima, y las descartadas no vuelven', async () => {
+  const h = await family(); for (const [d, a] of [['2027-03-01', 'uno'], ['2027-03-04', 'dos']]) { await h.move('Común', -eur(100), d, `Alba Ejemplo ${a}`); await h.move('Ahorro', eur(100), d, `Alba Ejemplo entra ${a}`); }
+  await h.move('Común', -eur(50), '2027-03-02', 'Supermercado'); await h.move('Ahorro', eur(50), '2027-03-06', 'Regalo'); await h.move('Común', -eur(5), '2027-03-02', 'Café'); await h.move('Ahorro', eur(5), '2027-03-02', 'Vecino'); await h.move('Común', -eur(70), '2027-03-01', 'Traspaso'); await h.move('Ahorro', eur(70), '2027-03-09', 'Muy tarde');
+  const { pairs } = likelyPairs(h.model); assert.deepEqual(pairs.map(p => [p.out.description, p.into.description, p.sure]).sort(), [['Alba Ejemplo dos', 'Alba Ejemplo entra dos', true], ['Alba Ejemplo uno', 'Alba Ejemplo entra uno', true], ['Supermercado', 'Regalo', false]]);
+  const key = p => `${p.out.id}:${p.into.id}`; await h.do(settlePairs(h.model, pairs.map(p => [p.out.id, p.into.id]), new Set(pairs.filter(p => p.sure).map(key)))); assert.equal(likelyPairs(h.model).pairs.length, 0); assert.equal(h.p.getTransactions().filter(t => t.type === 'transfer').length, 4); assert.equal(h.one('Regalo').type, 'income');
+});
+test('si falta la otra parte se anota allí, y el extracto que llega después no la duplica', async () => {
+  const h = await family(); await h.load('Común', [['2027-03-10', 'Alba Ejemplo', -eur(300)], ['2027-03-11', 'Tienda', -eur(20)]]); await h.do(moveBetween(h.model, h.one('Alba Ejemplo'), h.id('Ahorro'))); assert.deepEqual([h.now.expense, h.saldo('Ahorro'), h.now.transit], [eur(20), eur(5300), 0]);
+  assert.equal(h.plan('Común', [['2027-03-10', 'Alba Ejemplo', -eur(300)]]).rows[0].state, 'known'); assert.equal(h.plan('Ahorro', [['2027-03-11', 'Alba Ejemplo', eur(300)]]).rows[0].state, 'join'); await h.load('Ahorro', [['2027-03-11', 'Alba Ejemplo', eur(300)]]); assert.equal(h.saldo('Ahorro'), eur(5300)); assert.equal(h.p.getTransactions().length, 3);
+  // La cuenta que empezó después ya tenía ese dinero en su saldo inicial.
+  await h.load('Común', [['2027-03-03', 'Al nuevo banco', -eur(400)]]); const total = h.now.total; await h.do(moveBetween(h.model, h.one('Al nuevo banco'), h.id('Nueva'))); assert.deepEqual([h.one('Al nuevo banco').type, h.now.expense, h.saldo('Nueva'), h.now.total], ['adjustment', eur(20), eur(5000), total]);
+  await h.do(splitTransfer(h.p, h.model, h.one('Al nuevo banco'))); assert.equal(h.now.expense, eur(420)); await h.move('Común', -eur(10), '2027-03-02', 'A mano'); assert.throws(() => moveBetween(h.model, h.one('A mano'), h.id('Nueva')), /empieza el 08\.03\.2027/); assert.throws(() => moveBetween(h.model, h.one('A mano'), ''), /otra cuenta/);
+  // Al separar, lo que se anotó solo para completar la pareja desaparece.
+  await h.do(moveBetween(h.model, h.one('A mano'), h.id('Ahorro'))); await h.do(splitTransfer(h.p, h.model, h.p.getTransactions().find(t => t.description === 'A mano' && t.amount < 0))); assert.equal(h.saldo('Ahorro'), eur(5300)); await h.move('Común', eur(60), '2027-03-12', 'Pasar', { type: 'transfer', toAccountId: h.id('Ahorro') }); assert.equal(canSplit(h.p, h.model, h.one('Pasar')), false);
+});
+test('volver a importar los dos extractos no duplica lo unido, y deshacer uno deja la otra parte como era', async () => {
+  const h = await family(), a = [['2027-03-10', 'Alba Ejemplo', -eur(500)]], b = [['2027-03-11', 'Alba Ejemplo', eur(500)]], first = await h.load('Común', a); await h.load('Ahorro', b, new Map([[0, { apart: true }]])); assert.deepEqual([h.now.income, h.now.expense], [eur(500), eur(500)]);
+  const { pairs: [p] } = likelyPairs(h.model); await h.do(joinPair(h.model, p.out, p.into)); assert.deepEqual([h.now.income, h.now.expense, h.plan('Común', a).rows[0].state, h.plan('Ahorro', b).rows[0].state], [0, 0, 'known', 'known']);
+  await h.do(undoImport(h.p, h.model, first)); const [left] = h.p.getTransactions(); assert.deepEqual([h.p.getTransactions().length, left.type, left.transferId, h.now.income, h.now.transit], [1, 'income', null, eur(500), 0]);
+});
+test('una reserva recupera su dinero y un gasto fijo no vuelve a quedar pendiente', async () => {
+  const h = await family(), reserve = newId(); await h.do(saveReserve(h.model, { id: reserve, name: 'Coche', status: 'active' })); await h.do(contribute(h.model, { reserveId: reserve, amount: eur(100), source: 'period' })); await h.move('Común', -eur(80), '2027-03-10', 'Con reserva', { reserveId: reserve }); await h.move('Ahorro', eur(80), '2027-03-10', 'Llega');
+  assert.equal(likelyPairs(h.model).pairs.length, 0); assert.equal(h.now.reserved, eur(20)); await h.do(joinPair(h.model, h.one('Con reserva'), h.one('Llega'))); assert.equal(h.now.reserved, eur(100));
+  await h.do(saveRule(h.model, 'expense', { id: newId(), name: 'Ahorro fijo', amount: eur(50), frequency: 'monthly', next: '2027-03-15', endDate: null, accountId: h.id('Común'), categoryId: null })); const o = h.now.due[0]; await h.do(saveMovement(h.model, { ...o, id: undefined, amount: eur(50), date: o.expectedDate, posted: true })); assert.equal(h.now.due.length, 0);
+  await h.do(moveBetween(h.model, h.one('Ahorro fijo'), h.id('Ahorro'))); assert.deepEqual([h.now.due.length, h.now.expense], [0, 0]); await h.do(deleteMovement(h.model, h.p.getTransactions().find(t => t.description === 'Ahorro fijo').id)); assert.equal(h.p.getTransactions().some(t => t.description === 'Ahorro fijo'), false);
+});

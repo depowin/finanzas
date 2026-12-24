@@ -3,11 +3,16 @@ import { addDays, formatDate } from '../domain/dates.js';
 import { occurrences } from '../domain/recurrence.js';
 import { periodOf } from '../domain/periods.js';
 import { alike, buildBook, payeeKey, realPayee, suggest } from './classify.js';
+import { plain } from './values.js';
 
-const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5), when = t => t.bankDate || t.expectedDate || t.budgetDate;
-const TRANSFER = /ubertrag|umbuchung|traspaso|transfer|eigen|own account|top ?up|aufladung|einzahlung|auszahlung|sparen/i;
+export const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const when = t => t.bankDate || t.expectedDate || t.budgetDate;
+const TRANSFER = /ubertrag|umbuchung|traspaso|transfer|eigen|own account|top ?up|aufladung|einzahlung|auszahlung|sparen/;
+export const soundsLikeTransfer = text => TRANSFER.test(plain(text));
 /** El banco suele contabilizar unos días después de lo anotado; a veces se anota con retraso. */
-const LATE = 10, EARLY = 3, PLAN = 10, NEAR = 5, FAR = 20, SAME = 3, BETWEEN = 5;
+const LATE = 10, EARLY = 3, PLAN = 10, NEAR = 5, FAR = 20, SAME = 3;
+/** Dinero entre cuentas propias: días entre una parte y la otra, e importe desde el que se propone solo por coincidir. */
+export const BETWEEN = 5, MINIMUM = 1000;
 
 /**
  * choices: por fila, lo que ha cambiado la persona: { on, what, apart }. apart separa la fila de lo que se le había emparejado.
@@ -42,7 +47,7 @@ export function planImport(model, { statement, accountId, investmentId = null, c
   }
   // 3. Lo mismo con signo contrario en otra cuenta propia: es una transferencia, no un ingreso y un gasto.
   const paidByReserve = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), others = index(data.transactions.filter(t => t.accountId !== accountId && t.status === 'posted' && !t.transferId && (['income', 'expense'].includes(t.type) || (t.type === 'adjustment' && t.importBatchId)) && !closed(t.budgetDate) && !paidByReserve.has(t.id)));
-  for (const r of free.filter(open)) if (Math.abs(r.amount) >= 1000 && !r.invest) for (const t of others.get(-r.amount) || []) { const d = Math.abs(days(t.bankDate, r.date)); if (d <= BETWEEN) pairs.push([30 + d - (tails.get(r.iban) === t.accountId ? 20 : 0) - (TRANSFER.test(said(r)) || TRANSFER.test(t.description) ? 5 : 0), r, 'pair', t]); }
+  for (const r of free.filter(open)) if (Math.abs(r.amount) >= MINIMUM && !r.invest) for (const t of others.get(-r.amount) || []) { const d = Math.abs(days(t.bankDate, r.date)); if (d <= BETWEEN) pairs.push([30 + d - (tails.get(r.iban) === t.accountId ? 20 : 0) - (soundsLikeTransfer(said(r)) || soundsLikeTransfer(t.description) ? 5 : 0), r, 'pair', t]); }
   for (const [, r, state, t] of pairs.sort((a, b) => a[0] - b[0])) if (open(r) && !used.has(t.id)) take(r, state, t);
 
   const out = rows.map(row => {
