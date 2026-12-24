@@ -3,8 +3,8 @@ import * as auth from './auth/google.js';
 import { googleApi } from './data/google-api.js';
 import { SheetsProvider, whoAmI } from './data/sheets.js';
 import { AccessError, AppError, NetworkError, SessionError } from './data/errors.js';
-import { formatMoney, parseMoney } from './domain/money.js';
-import { today } from './domain/dates.js';
+import { formatMoney, moneyInput, parseMoney } from './domain/money.js';
+import { formatDate, today } from './domain/dates.js';
 import { buildModel, readData } from './domain/model.js';
 import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
@@ -20,6 +20,12 @@ import { PAGES, freeLevel } from './ui/month.js';
 import { FORMS, categoryChoices, periodChoices } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
+import { choose, chooseAccount, chooseInvestment, columnsFrom, profileOf, savedFormats, startImport } from './ui/import.js';
+import { readFile, useColumns } from './import/read.js';
+import { importChanges, undoImport } from './usecases/importing.js';
+import { buildBook, suggest } from './import/classify.js';
+import { scanReceipt } from './ui/scan.js';
+import { periodOf } from './domain/periods.js';
 
 // Otra web no puede incrustar la app en un marco para engañar a quien la usa.
 if (self !== top) { document.body.textContent = 'Abre la app directamente en su dirección.'; throw new Error('Incrustada'); }
@@ -28,7 +34,7 @@ const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0 };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, tampered: [] });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, tampered: [], imp: null, busyFile: '', fileError: '' });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -120,6 +126,13 @@ const ACTIONS = {
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'delete-category': b => erase('Categories', b.dataset.id, 'Categoría borrada'),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
+  'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
+  'delete-category-rule': b => { const r = state.data.get('CategoryRules', b.dataset.id); return confirm(`¿Borrar la regla de «${r.pattern}»?`) && change(() => [{ table: 'CategoryRules', op: 'delete', record: r }], 'Regla borrada'); },
+  'import-cancel': () => { memory.imp = null; draw(true); },
+  'import-more': b => { const { show } = memory.imp; show[b.dataset.id] = (show[b.dataset.id] ?? 60) + 60; review(); },
+  'import-apart': b => { const n = +b.dataset.id, { choices } = memory.imp; const was = choices.get(n); choices.set(n, { ...was, apart: true, on: true, ...(was?.what?.startsWith('e:') ? { what: undefined } : {}) }); memory.imp.unsorted.add(n); review(); say('Se añadirá como un movimiento nuevo'); },
+  'import-save': () => busy(saveImport),
+  'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
   nosim: () => { memory.extra = null; keepScroll(); },
   close: () => $('#dlg').close()
 };
@@ -148,6 +161,39 @@ const act = (fn, message, moved) => busy(() => store(fn, message, moved));
 const change = (changes, message, moved) => act(() => state.data.commit(changes()), message, moved);
 const erase = (table, id, message) => { const x = state.data.get(table, id); return confirm(`¿Borrar «${x.name}»?`) && change(() => [{ table, op: 'delete', record: x }], message); };
 
+/** Rellena el formulario abierto con lo leído del recibo. Lo dudoso se dice, pero no se escribe por la persona. */
+async function scan(file) {
+  const mine = form, f = $('#form'), open = () => form === mine && $('#dlg').open, tell = t => { if (open()) $('#scan-state').textContent = t; };
+  let r; try { r = await scanReceipt(file, s.model.today, tell); } catch (e) { return tell(explain(e)); } if (!open()) return;
+  // Si no se lee ni el total ni la fecha, el nombre tampoco es de fiar.
+  if (!r.sure && !r.date) r.merchant = '';
+  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; fit(); } fill(f.elements.categoryId, categoryChoices(s, 'expense'));
+  if (r.amount && r.sure) { set('amount', moneyInput(r.amount)); seen.push(`total de ${formatMoney(r.amount)}`); }
+  if (r.date) { set('date', r.date); fill(f.elements.period, periodChoices(s, r.date)); seen.push(`fecha ${formatDate(r.date)}`); }
+  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); set('categoryId', suggest({ payee: r.merchant, text: '', kind: '', amount: -1 }, buildBook(s.model.data)) ?? ''); seen.push(r.merchant); }
+  const twin = r.sure && s.model.data.transactions.find(t => t.amount === -r.amount && (t.bankDate || t.expectedDate) === (r.date ?? s.model.today));
+  tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', twin ? `Ojo: ya hay un gasto igual ese día, «${twin.description}».` : ''].filter(Boolean).join(' '));
+  if (!r.sure) f.elements.amount.focus({ preventScroll: true });
+}
+
+/** Redibuja la revisión sin releer los datos ni perder el sitio. Un cambio invalida lo que se hubiera intentado guardar. */
+function review(focus) { memory.imp.sent = null; const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); if (focus) $(focus)?.focus({ preventScroll: true }); }
+async function openFile(file) {
+  const show = (busyFile, fileError = '') => { Object.assign(memory, { busyFile, fileError }); if (view === 'importar') keepScroll(); };
+  show('Leyendo el archivo…');
+  try { const read = await readFile(file, savedFormats(s.model)); Object.assign(memory, { busyFile: '', fileError: '', imp: startImport(s, file, read) }); if (view === 'importar') draw(true); } catch (e) { show('', explain(e)); }
+}
+/** Guarda lo revisado. Antes relee el documento: otra persona puede haber importado lo mismo, o un intento anterior pudo llegar sin que se supiera. */
+async function saveImport() {
+  const { imp } = memory, shown = imp.count; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
+  if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
+    VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
+    sent = imp.sent = importChanges(s.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp) });
+  }
+  const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), sent.count === 1 ? '1 movimiento guardado' : `${sent.count} movimientos guardados`, true);
+  Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0) setPagerIndex(i); location.hash = 'movimientos';
+}
+
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'mode') return setMode(isDark() ? 'light' : 'dark');
@@ -160,7 +206,16 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } });
 document.addEventListener('change', e => {
-  const t = e.target, f = t.form; if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
+  const t = e.target, f = t.form, { imp } = memory;
+  if (t.id === 'import-file') { const file = t.files[0]; t.value = ''; return file && openFile(file); }
+  if (t.dataset.scan) { const file = t.files[0]; t.value = ''; return file && scan(file); }
+  if (t.id === 'import-account') { imp.accountId = t.value; imp.choices = new Map(); imp.unsorted = null; chooseInvestment(s, imp); return review('#import-account'); }
+  if (t.id === 'import-invest') { imp.investmentId = t.value; imp.unsorted = null; return review('#import-invest'); }
+  if (t.id === 'import-sure') { imp.sure = t.checked; return review('#import-sure'); }
+  if (t.dataset.on) { const n = +t.dataset.on; imp.choices.set(n, { ...imp.choices.get(n), on: t.checked }); return review(`[data-on="${n}"]`); }
+  if (t.dataset.what) { const n = +t.dataset.what, more = choose(imp, n, t.value); review(`[data-what="${n}"]`); return more && say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); }
+  if (f?.id === 'columns') { if (t.name === 'way') f.className = t.value; return; }
+  if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
   fit(); if (form.name !== 'movement') return;
   if (t.name === 'type' && t.value !== 'transfer') fill(f.elements.categoryId, categoryChoices(s, t.value));
   if (t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
@@ -168,6 +223,10 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   e.preventDefault(); const fields = new FormData(e.target);
   if (e.target.id === 'simulate') { const amount = parseMoney(fields.get('amount')); if (!(amount > 0)) { $('[role=alert]', e.target).textContent = 'Escribe un importe mayor que cero, por ejemplo 1500.'; return; } memory.extra = { amount, month: fields.get('month') }; return keepScroll(); }
+  if (e.target.id === 'columns') {
+    const { imp } = memory, { ok, ...chosen } = columnsFrom(fields); if (!ok) { $('#columns-error').textContent = 'Hacen falta al menos la fecha y el importe.'; return; }
+    try { Object.assign(imp.settings, chosen); Object.assign(imp, useColumns(imp), { step: 'review' }); chooseAccount(s, imp); return draw(true); } catch (err) { $('#columns-error').textContent = explain(err); return; }
+  }
   if (e.target.id !== 'form') return;
   busy(async () => {
     // Repetir el mismo envío reutiliza los mismos identificadores, así que nunca duplica.

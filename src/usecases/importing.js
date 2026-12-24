@@ -1,0 +1,64 @@
+// Guardar o deshacer una importación. Como los demás casos de uso, devuelve cambios para DataProvider.commit().
+import { newId } from '../data/schema.js';
+import { AppError } from '../data/errors.js';
+import { periodOf } from '../domain/periods.js';
+import { plain } from '../import/values.js';
+import { realPayee } from '../import/classify.js';
+import { budgetDateFor, reserveBalance } from './movements.js';
+
+const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
+
+/** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. */
+export function importChanges(model, plan, { fileName = '', profile = null } = {}) {
+  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), periods = [...model.periods, model.next], left = new Map(), changes = [];
+  if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
+  const saved = profile && { id: newId(), ...profile, settings: JSON.stringify(profile.settings) };
+  if (saved && !(saved.version && model.data.importProfiles?.some(p => p.id === saved.id && p.settings === saved.settings && p.accountId === saved.accountId))) changes.push(change('ImportProfiles', saved));
+  changes.push(change('ImportBatches', { id: batchId, profileId: saved?.id ?? null, fileName: cut(fileName, 200), importedAt: model.today, accepted: rows.length, rejected: plan.rows.filter(r => r.state === 'new' && !r.on).length }));
+  // Un previsto que se paga unos días antes o después sigue contando para su mes.
+  const month = (date, wanted) => { const own = periodOf(periods, date), p = wanted ? periodOf(periods, wanted) : null; return p && p !== own && !p.closed ? budgetDateFor(date, p) : own && !own.closed ? date : budgetDateFor(date, periods.find(x => !x.closed && x.from > date)); };
+  for (const { row, state, target: t, what } of rows) {
+    const [mode, ref] = [what[0], what.slice(2) || null], name = realPayee(row), base = { bankDate: row.date, status: 'posted', amount: row.amount, importBatchId: batchId }, category = ['c', 'r'].includes(mode) ? ref : null;
+    const fresh = { ...base, accountId: account.id, budgetDate: month(row.date), description: cut(name, 300) || 'Movimiento', merchant: cut(name, 120), notes: cut(row.text, 300) };
+    if (state === 'join') {
+      changes.push(change('Transactions', { ...t, ...base, budgetDate: t.status === 'posted' ? t.budgetDate : month(row.date, t.budgetDate), ...(t.type === 'transfer' ? {} : { categoryId: t.categoryId ?? category, merchant: t.merchant ?? cut(name, 120), notes: t.notes ?? cut(row.text, 300) }) }));
+      const use = model.data.reserveMovements.find(m => m.kind === 'use' && m.transactionId === t.id); if (use && use.amount > Math.abs(row.amount)) changes.push(change('ReserveMovements', { ...use, amount: Math.abs(row.amount) }));
+    } else if (state === 'expected') {
+      const id = newId(), budgetDate = month(row.date, t.budgetDate); changes.push(change('Transactions', { ...fresh, id, budgetDate, expectedDate: t.expectedDate, type: t.type, description: t.description, categoryId: t.categoryId ?? category, incomeRuleId: t.incomeRuleId ?? null, recurringExpenseId: t.recurringExpenseId ?? null }));
+      if (t.reserveId) { const inside = left.get(t.reserveId) ?? reserveBalance(model, t.reserveId), covered = Math.min(-row.amount, inside); if (covered > 0) { left.set(t.reserveId, inside - covered); changes.push(change('ReserveMovements', { id: newId(), reserveId: t.reserveId, date: budgetDate, amount: covered, kind: 'use', source: 'period', transactionId: id })); } }
+    } else if (state === 'pair' || mode === 't') {
+      const transferId = newId(), leg = { ...fresh, id: newId(), type: 'transfer', transferId, merchant: null }; changes.push(change('Transactions', leg));
+      if (state === 'pair') changes.push(change('Transactions', { ...t, type: 'transfer', transferId, categoryId: null, merchant: null }));
+      else changes.push(change('Transactions', { ...leg, id: newId(), accountId: ref, amount: -row.amount, importBatchId: null }));
+    } else changes.push(change('Transactions', { ...fresh, id: newId(), type: mode === 'r' ? 'expense' : row.amount < 0 ? 'expense' : 'income', categoryId: category }));
+  }
+  const result = balanceAfter(model, account, changes, statement.to);
+  if (statement.closing !== null && result === statement.closing) changes.push(change('BalanceChecks', { accountId: account.id, date: statement.to, balance: statement.closing }));
+  return { changes, batchId, count: rows.length };
+}
+/** Saldo que tendría la cuenta en una fecha si se guardaran esos cambios. */
+export function balanceAfter(model, account, changes, date) {
+  const all = new Map(model.data.transactions.map(t => [t.id, t])); for (const { table, record } of changes) if (table === 'Transactions') all.set(record.id, record);
+  let total = account.openingBalance; for (const t of all.values()) if (t.accountId === account.id && t.status === 'posted' && t.bankDate <= date) total += t.amount; return total;
+}
+
+/** Deshace todo lo que se guardó con la importación: borra lo añadido y devuelve lo unido a como estaba. */
+export function undoImport(provider, model, batchId) {
+  const batch = provider.get('ImportBatches', batchId); if (!batch) throw new AppError('Esa importación ya no existe.');
+  const changes = [{ table: 'ImportBatches', op: 'delete', record: { id: batch.id, version: batch.version } }], gone = new Set(), touch = date => { const p = periodOf(model.periods, date); if (p?.closed) throw new AppError(`${p.name} ya está cerrado. Reábrelo en Informes para deshacer esta importación.`); };
+  for (const row of provider.rows.Transactions.filter(r => r.commitId === batch.commitId)) {
+    const now = provider.get('Transactions', row.id); if (!now) continue; touch(now.budgetDate);
+    if (row.version === 1) { gone.add(row.id); changes.push({ table: 'Transactions', op: 'delete', record: { id: row.id, version: now.version } }); }
+    else { const before = provider.rows.Transactions.find(r => r.id === row.id && r.version === row.version - 1); touch(before.budgetDate); changes.push({ table: 'Transactions', op: 'update', record: { ...before, version: now.version } }); }
+  }
+  for (const table of ['ReserveMovements', 'BalanceChecks']) for (const r of provider.list(table)) if (gone.has(r.transactionId) || provider.rows[table].some(x => x.id === r.id && x.version === 1 && x.commitId === batch.commitId)) changes.push({ table, op: 'delete', record: { id: r.id, version: r.version } });
+  return changes;
+}
+
+/** Regla de la familia: si el texto del banco contiene algo, esta categoría. */
+export function saveCategoryRule(model, record) {
+  const find = plain(record.pattern); if (find.length < 3) throw new AppError('Escribe al menos tres letras del texto que pone el banco.');
+  if (!record.categoryId) throw new AppError('Elige una categoría.');
+  if (model.data.categoryRules.some(r => r.id !== record.id && plain(r.pattern) === find)) throw new AppError('Ya hay una regla para ese texto.');
+  return [change('CategoryRules', record)];
+}

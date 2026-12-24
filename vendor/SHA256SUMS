@@ -1,0 +1,9 @@
+0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  pdfjs-6.5.438/LICENSE
+522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42  pdfjs-6.5.438/pdf.min.js
+b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31  pdfjs-6.5.438/pdf.worker.min.js
+c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08  tesseract-7.0.0/LICENSE
+306c4280d0cbed46fbff727486bd43b92730181bae80f56941a091f363bdf28b  tesseract-7.0.0/deu.traineddata.gz
+c58b46a4c796c0b8afccf77591d5b875b6896b45d402bbce8caa6f5362447b38  tesseract-7.0.0/tesseract-core-simd-lstm.wasm.js
+64871d76c75609fd5413b88a8171e2ef40deedd77d5875ba23df104b2d05eb29  tesseract-7.0.0/tesseract.esm.min.js
+576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d  tesseract-7.0.0/worker.min.js
+45f54171aeaa1d10c0c1a66f374b7bba1f02472b1487fbe892eec04f840002ac  tesseract-7.0.0/worker.min.js.LICENSE.txt

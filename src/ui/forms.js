@@ -2,6 +2,7 @@
 import { html } from './html.js';
 import { FREQUENCY } from './plan.js';
 import { button, PERIOD, sums } from './common.js';
+import { icon } from './drawings.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { formatDate } from '../domain/dates.js';
 import { periodOf } from '../domain/periods.js';
@@ -12,6 +13,7 @@ import { budgetDateFor, checkBalance, reserveBalance, saveAccount, saveMovement 
 import { contribute, release, saveReserve, useSavings } from '../usecases/reserves.js';
 import { nextDate, saveBudget, saveCategory, saveManualPeriod, savePeriodType, saveRule } from '../usecases/planning.js';
 import { nextToClose, reopenPeriod } from '../usecases/closing.js';
+import { saveCategoryRule } from '../usecases/importing.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
 const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
@@ -37,7 +39,7 @@ export const FORMS = {
       const type = t?.type ?? 'expense', date = virtual ? (t.expectedDate < s.model.today ? t.expectedDate : s.model.today) : t?.bankDate ?? t?.expectedDate ?? s.model.today, refund = type === 'expense' && t?.amount > 0, own = periodOf([...s.model.periods, s.model.next], date), counted = t && !virtual && periodOf([...s.model.periods, s.model.next], t.budgetDate), elsewhere = virtual ? periodOf([...s.model.periods, s.model.next], t.budgetDate) : counted, shift = elsewhere && elsewhere !== own ? elsewhere.from : '';
       const choices = periodChoices(s, date); if (shift && !choices.some(([k]) => k === shift)) choices.push([shift, `${elsewhere.name} ${elsewhere.label}`]);
       const reserves = s.model.data.reserves.filter(r => r.status === 'active' || r.id === s.uses.get(t?.id)).map(r => [r.id, `${r.name}, ${formatMoney(reserveBalance(s.model, r.id, t?.id))}`]), fixed = type === 'adjustment';
-      return form(virtual ? t.description : t ? 'Editar movimiento' : planned ? 'Añadir gasto previsto' : 'Añadir movimiento', html`${virtual && html`<p class="dim">Previsto para el ${formatDate(t.expectedDate)}. Ajusta el importe y la fecha a lo que diga el banco.</p>`}
+      return form(virtual ? t.description : t ? 'Editar movimiento' : planned ? 'Añadir gasto previsto' : 'Añadir movimiento', html`${!t && !planned && html`<div class="scan"><label class="btn file">${icon('scan')}Escanear recibo<input type="file" accept="image/*" capture="environment" data-scan="1"></label><label class="link file">Elegir foto o PDF<input type="file" accept="image/*,application/pdf" data-scan="1"></label><p role="status" id="scan-state"></p></div>`}${virtual && html`<p class="dim">Previsto para el ${formatDate(t.expectedDate)}. Ajusta el importe y la fecha a lo que diga el banco.</p>`}
         ${fixed ? html`<p class="dim">Este ajuste viene de comprobar el saldo de la cuenta. Puedes borrarlo si no era correcto.</p>` : html`<div class="seg kinds" role="group" aria-label="Tipo">${[['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Entre cuentas']].map(([k, n]) => html`<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''} ${(virtual || t) && k !== type ? 'disabled' : ''}>${n}</label>`)}</div>
         <div class="pair">${amountField('Importe (€)', 'amount', t ? Math.abs(t.amount) : null)}${field('Fecha', 'date', html`type="date" required value="${date}"`)}</div>
         ${field('Descripción', 'description', html`maxlength="120" value="${t?.description ?? ''}"`)}
@@ -107,6 +109,11 @@ export const FORMS = {
     open: (s, { category: c }) => form(c ? 'Editar categoría' : 'Añadir categoría', html`${field('Nombre', 'name', html`maxlength="80" required value="${c?.name ?? ''}"`)}${!c && select('Para', 'kind', [['expense', 'Gastos'], ['income', 'Ingresos']], 'expense')}`, 'Guardar', c && button('Borrar', 'delete-category', { id: c.id }, 'btn neg')),
     draft: (s, { category: c }) => c ? { id: c.id, version: c.version, kind: c.kind } : { id: newId() },
     save: (s, f, d) => ({ changes: saveCategory(s.model, { ...d, name: text(f, 'name'), kind: d.kind ?? f.get('kind') }), message: 'Categoría guardada' })
+  },
+  'category-rule': {
+    open: (s, { rule: r }) => form(r ? 'Editar regla' : 'Añadir regla', html`${field('Si el texto del banco contiene', 'pattern', html`maxlength="200" required placeholder="Panadería" value="${r?.pattern ?? ''}"`)}<label>Categoría<select name="categoryId">${[['expense', 'Gastos'], ['income', 'Ingresos']].map(([k, n]) => html`<optgroup label="${n}">${options(named(s.model.data.categories.filter(c => c.kind === k)), r?.categoryId)}</optgroup>`)}</select></label><p class="dim">No distingue mayúsculas ni tildes. Se usa en las próximas importaciones; lo ya guardado no cambia.</p>`, 'Guardar', r && button('Borrar', 'delete-category-rule', { id: r.id }, 'btn neg')),
+    draft: (s, { rule: r }) => r ? { id: r.id, version: r.version, priority: r.priority } : { id: newId() },
+    save: (s, f, d) => ({ changes: saveCategoryRule(s.model, { ...d, pattern: text(f, 'pattern'), categoryId: f.get('categoryId') }), message: 'Regla guardada' })
   },
   'period-type': {
     open: s => form('Cómo contáis los meses', html`${select('Tipo de periodo', 'type', [['calendarMonth', 'Mes natural'], ['customCycle', 'Ciclo que empieza otro día'], ['manual', 'Periodos con fechas a mano']], s.config.periodType)}<label data-for="customCycle">Empieza el día (1 a 28)<input name="startDay" type="number" min="1" max="28" value="${s.config.cycleStartDay ?? 28}"></label><p class="dim">Los meses ya cerrados no cambian. El primer periodo nuevo empieza al día siguiente del último cierre.</p>`), draft: () => ({}),

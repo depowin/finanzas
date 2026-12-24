@@ -15,13 +15,15 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 | Token de Google | Solo en una variable; desaparece al recargar o salir |
 | Datos financieros | Solo en memoria |
 | Identificador del documento y modo claro u oscuro | `localStorage`; no son sensibles |
-| Código de la app | Caché del navegador, para abrir sin conexión |
+| Extractos y fotos de recibos | Solo en memoria mientras se revisan. No se envían a ningún servicio |
+| Código de la app y bibliotecas | Caché del navegador, para abrir sin conexión |
 
 ## Medidas en el código
 
 - Todo texto se escapa antes de mostrarse (`src/ui/html.js`) y una política CSP limita de dónde se carga código.
 - Los textos se guardan como texto; Google nunca los interpreta como fórmula.
-- La app no usa analítica ni escribe datos en la consola. El único código externo es el de Google.
+- La app no usa analítica ni escribe datos en la consola. El único código que se carga de fuera es el de Google; los lectores de PDF y de fotos están copiados en `vendor`, con versión fija y suma de comprobación.
+- Para reconocer una cuenta propia se guardan en la hoja los últimos 10 caracteres de su IBAN, no el IBAN completo.
 - No funciona dentro de un marco de otra web.
 - `tests/privacy.test.js` falla si aparece un correo, un token o un secreto en el repositorio.
 

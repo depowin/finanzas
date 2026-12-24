@@ -20,6 +20,7 @@ export function screen({ provider, user, model, memory }) {
     later: () => visible.filter(t => t.budgetDate > now.to).sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
     transfers: () => visible.filter(t => t.transferId).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),
     find: id => visible.find(t => t.id === id) ?? current.due.find(t => t.id === id),
+    shown: t => (visible.includes(t) ? t : visible.find(x => x.transferId === t.transferId) ?? t).id,
     points: () => [...model.periods.slice(Math.max(0, model.current - PAST), model.current).map((p, k) => ({ name: p.name, end: model.result(Math.max(0, model.current - PAST) + k).total, past: true })), ...shown().slice(0, FUTURE + 1)],
     get futures() { return usual(); },
     get effect() { return memory.extra ? shown().find(p => p.key === memory.extra.month) : null; }

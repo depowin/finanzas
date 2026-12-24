@@ -1,0 +1,45 @@
+# Importar extractos y escanear recibos
+
+Todo se lee en el dispositivo. El archivo y la foto no se envían ni se guardan; solo llega a la hoja lo que la persona confirma.
+
+## Recorrido de un extracto
+
+1. **Leer** (`src/import/read.js`). El tipo se decide por el contenido, no por el nombre: PDF, Excel (`.xlsx`) o texto separado (CSV).
+2. **Entender.** Un CSV o Excel se reconoce por los nombres de sus columnas (`table.js`); si no, la persona las indica una vez y quedan guardadas en `ImportProfiles`. Un PDF se reconoce por sus rótulos (`layouts.js`).
+3. **Comprobar** (`statement.js`). Saldo inicial + movimientos = saldo final. Si no cuadra, la app dice por cuánto y dónde, y pide compararlo con el original antes de guardar. Si el archivo no trae saldo, lo dice.
+4. **Comparar** con lo anotado (`match.js`) y proponer categoría (`classify.js`).
+5. **Revisar.** Nada se guarda sin pulsar «Guardar». Antes de escribir se relee el documento, por si otra persona ha importado lo mismo.
+6. **Guardar** en una sola operación (`src/usecases/importing.js`). «Deshacer» borra lo añadido y devuelve lo unido a como estaba.
+
+## Qué pasa con cada fila
+
+| Situación | Resultado |
+| --- | --- |
+| Misma cuenta, fecha e importe que un movimiento importado | Ya registrado. Se emparejan de uno en uno: dos compras iguales el mismo día son dos |
+| Otro archivo la trae con hasta 3 días de diferencia, dentro de las fechas del extracto | Ya registrado |
+| Anotada a mano con el mismo importe, desde 10 días antes hasta 3 después | Se unen: queda la fecha del banco y se conservan descripción, categoría y mes |
+| Pendiente o prevista a 10 días o menos con el mismo importe | Se da por cumplida, con su reserva y en su mes |
+| Prevista con otro importe | Solo si coincide quien cobra o, a 5 días o menos, la categoría |
+| Mismo importe con signo contrario en otra cuenta propia, a 5 días o menos y desde 10 € | Transferencia entre cuentas propias |
+| Compra o venta de valores | Transferencia con la cuenta de inversión |
+| Anterior al saldo inicial, con fecha futura, en otra moneda o sin efecto en el dinero | No se importa y se dice por qué |
+| De un mes cerrado | Desmarcada. Si se marca, cuenta para el primer mes abierto |
+| Cualquier otra | Nueva |
+
+La persona puede deshacer cualquier emparejamiento con «No es el mismo» o indicar uno que la app no vio.
+
+## Categoría propuesta
+
+Por orden: reglas de la familia (Configuración), la última categoría dada al mismo nombre, el código de comercio si el archivo lo trae y palabras conocidas. Si nada encaja, queda sin categoría.
+
+## Maquetas de PDF
+
+Se identifican por su forma: saldo anterior y nuevo; saldos con S y H; columnas con saldo por fila. Con cualquier otra se leen las líneas que empiezan por una fecha y terminan en un importe, y se avisa de que hay que comprobarlas. Un PDF escaneado, sin texto, no se puede importar.
+
+Los formatos admitidos se han elegido por ser habituales. No indican qué bancos usa nadie. Los ejemplos de `tests` son inventados.
+
+## Recibos
+
+- La foto se lee con Tesseract en el dispositivo. Si el tique lleva el código QR fiscal alemán y el navegador sabe leerlo, el total y la fecha salen de él.
+- El total solo se escribe en el formulario si está confirmado: por el QR, por la línea de pago del propio recibo o porque dos lecturas distintas coinciden. Si no, la app lo dice y deja el campo vacío.
+- Si ese día ya hay un gasto igual, avisa.
