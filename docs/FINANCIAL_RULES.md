@@ -46,7 +46,15 @@ Mes natural, ciclo que empieza otro día (1 a 28) o fechas a mano. Los periodos 
 
 ## Presupuestos
 
-Límite mensual por categoría, con excepciones para un periodo concreto. Queda = límite − gastado − pendiente de esa categoría.
+Límite mensual por categoría o subcategoría, con excepciones para un periodo concreto. Queda = límite − gastado − pendiente de esa categoría.
+
+- Hay dos niveles: categoría y subcategoría. Un movimiento apunta a una sola, la más concreta.
+- El límite de una categoría incluye el gasto de sus subcategorías.
+- Si una subcategoría y su categoría tienen límite, el de la subcategoría está dentro del otro: se vigila aparte, pero no se suma otra vez en los totales ni en la previsión.
+- Al borrar una subcategoría, sus movimientos, reglas y gastos fijos pasan a su categoría. No se puede si se usa en un mes cerrado. Una categoría principal en uso no se borra: se cambia de nombre o se pone dentro de otra.
+- Cambiar nombres o mover categorías solo cambia cómo se agrupa el gasto. Los importes de un mes cerrado no cambian.
+
+**Cargar una lista.** Se puede pegar un presupuesto escrito como texto o copiado de una hoja de cálculo. Cada bloque separado por una línea en blanco es una categoría y sus líneas, subcategorías. Antes de guardar se revisa todo: a qué categoría va cada bloque, el importe de cada línea y si es un límite, una reserva (lo que se paga una vez al año), solo una categoría o nada. Las inversiones se proponen fuera porque no son un gasto, y los ingresos también, porque necesitan día de cobro. El límite de cada categoría es la suma de los límites de dentro; si el total escrito era mayor, se añade la diferencia. Repetir la misma lista no duplica nada.
 
 ## Cierres
 
@@ -58,4 +66,4 @@ Límite mensual por categoría, con excepciones para un periodo concreto. Queda 
 
 ## Previsión
 
-Parte del dinero total de hoy y suma ingresos fijos, gastos fijos, movimientos previstos y presupuestos. En cada categoría usa el mayor entre su presupuesto y sus gastos conocidos, para no contarlos dos veces. Es una estimación y no se guarda.
+Parte del dinero total de hoy y suma ingresos fijos, gastos fijos, movimientos previstos y presupuestos. En cada categoría usa el mayor entre su presupuesto y sus gastos conocidos, subcategorías incluidas, para no contarlos dos veces. Es una estimación y no se guarda.

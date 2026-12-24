@@ -1,17 +1,18 @@
 // Entrada, configuración, menús y avisos. Las demás pantallas están en month.js, plan.js y accounts.js.
 import { html } from './html.js';
 import { icon, shelfOfJars } from './drawings.js';
-import { button, edit, head, top } from './common.js';
+import { button, edit, top } from './common.js';
 import { formatMoney } from '../domain/money.js';
 import { formatDate } from '../domain/dates.js';
 import { ACCOUNT_TYPES } from './forms.js';
 import { ACCOUNT_VIEWS } from './accounts.js';
+import { categoriesView } from './categories.js';
 import { MONTH_VIEWS } from './month.js';
 import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
 import { getMode } from './theme.js';
 
-export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['configuracion', 'Configuración']];
+export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
 export const gate = ({ ready, busy, error }) => html`<div class="gate">${shelfOfJars()}<h1>Sabed qué podéis gastar sin tocar el ahorro</h1><p>Entra con la cuenta de Google que tiene acceso al documento familiar. La app solo ve los archivos que crees o elijas con ella.</p>${error && html`<p class="neg" role="alert">${error}</p>`}<button class="btn main" data-do="in" ${ready && !busy ? '' : 'disabled'}>${busy ? 'Abriendo…' : 'Continuar con Google'}</button><button class="btn" data-do="other" ${ready && !busy ? '' : 'disabled'}>Usar otra cuenta</button></div>`;
@@ -21,25 +22,23 @@ export const link = ({ user, invited, error, busy }) => html`<div class="gate">$
     : html`<p>Si eres la primera persona de la familia, crea el documento. Se guardará en tu Google Drive y nadie más lo verá hasta que lo compartas.</p><button class="btn main" data-do="create" ${busy ? 'disabled' : ''}>Crear documento familiar</button><button class="btn" data-do="pick" ${busy ? 'disabled' : ''}>Elegir uno que ya existe</button>`}
   <button class="link" data-do="out">Salir</button>${busy && html`<p role="status">${busy}</p>`}</div>`;
 
-const version = (s, table, o) => o.deleted ? 'Borrarlo' : [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.category(o.categoryId)?.name, o.value].filter(Boolean).join(', ') || 'Versión';
+const version = (s, table, o) => o.deleted ? 'Borrarlo' : [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.label(o.categoryId), o.value].filter(Boolean).join(', ') || 'Versión';
 export const notices = s => html`${!s.canEdit && html`<p class="why">Puedes consultar los datos, pero no cambiarlos. Pide a quien creó el documento que te comparta la edición en Google Drive.</p>`}
   ${s.conflicts.map(c => html`<section class="why"><h2>Dos cambios a la vez en «${c.options[0].name ?? c.options[0].description ?? 'un dato'}»</h2><p>No se ha perdido ninguno. Elegid con cuál os quedáis.</p>${c.options.map(o => html`<div class="pick"><p>${version(s, c.table, o)} <span class="dim">Guardado por ${s.person(o.updatedBy)}</span></p>${s.canEdit && html`<button type="button" class="btn" data-do="resolve" data-table="${c.table}" data-id="${c.id}" data-commit="${o.commitId}">Quedarme con este</button>`}</div>`)}</section>`)}
   ${s.damaged.length > 0 && html`<p class="why">Hay filas que la app no entiende y no está usando: ${s.damaged.slice(0, 5).map(d => `${d.table}, fila ${d.row}`).join('; ')}${s.damaged.length > 5 ? ` y ${s.damaged.length - 5} más` : ''}. Alguien las cambió a mano. Puedes recuperarlas desde el historial de versiones de Google.</p>`}
   ${s.unbalanced && html`<p class="why">Las cifras de este mes no cuadran entre sí. Descarga una copia en Configuración antes de seguir.</p>`}`;
 
 function settingsView(s) {
-  const type = s.config.periodType, cats = kind => s.model.data.categories.filter(c => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name, 'es')), chips = kind => html`<div class="cats">${cats(kind).map(c => s.canEdit ? html`<button type="button" class="btn" data-do="category" data-id="${c.id}">${c.name}</button>` : html`<span class="tag">${c.name}</span>`)}</div>`;
+  const type = s.config.periodType;
   return html`${top('Configuración', 'Familia, meses, documento y seguridad')}<div class="sheet">${s.notices}<div class="grid">
     <section class="wide"><h2>Apariencia</h2><div class="seg" role="group" aria-label="Apariencia">${[['', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([k, t]) => html`<button type="button" data-modo="${k}" aria-pressed="${getMode() === k}">${t}</button>`)}</div></section>
     <section><h2>Meses</h2><ul class="set"><li><div><h3>${PERIOD_TYPES[type]}${type === 'customCycle' ? `, desde el día ${s.config.cycleStartDay}` : ''}</h3><p class="dim">Así se reparten ingresos, gastos y presupuestos</p></div>${s.canEdit && button('Cambiar', 'period-type')}</li></ul>${type === 'manual' && html`<ul class="rows">${s.model.data.stored.slice().sort((a, b) => b.startDate.localeCompare(a.startDate)).slice(0, 12).map(p => html`<li class="two"><div><p>${p.name}</p><p class="dim">Del ${formatDate(p.startDate)} al ${formatDate(p.endDate)}</p></div>${p.status === 'closed' ? html`<span class="dim">Cerrado</span>` : s.canEdit && edit('period', p.id, p.name)}</li>`)}</ul>${s.canEdit && button('Añadir periodo', 'period')}`}</section>
-    <section>${head('Categorías', s.canEdit && button('Añadir', 'category', { aria: 'Añadir categoría' }, 'link'))}<h3>Gastos</h3>${chips('expense')}<h3>Ingresos</h3>${chips('income')}</section>
-    <section>${head('Clasificación automática', s.canEdit && button('Añadir', 'category-rule', { aria: 'Añadir regla de clasificación' }, 'link'))}<p class="dim">Al importar, cada movimiento toma la categoría que le disteis la última vez al mismo nombre. Una regla manda sobre eso.</p>${s.model.data.categoryRules.length > 0 && html`<ul class="rows">${s.model.data.categoryRules.slice().sort((a, b) => a.pattern.localeCompare(b.pattern, 'es')).map(r => html`<li class="two"><p>Si pone «${r.pattern}»: ${s.category(r.categoryId)?.name}</p>${s.canEdit && edit('category-rule', r.id, `la regla de ${r.pattern}`)}</li>`)}</ul>`}</section>
     <section><h2>Familia</h2><ul class="set">${s.users.map(u => html`<li><h3>${u.name}</h3><p class="dim full">${u.email}</p></li>`)}</ul><h3>Invitar a alguien</h3><ol class="how"><li><a href="${s.driveUrl}" target="_blank" rel="noopener noreferrer">Abre el documento en Google</a> y pulsa «Compartir». Añade su cuenta como editor y deja el acceso general en «Restringido».</li><li>Envíale el enlace de invitación. Sin el paso anterior, el enlace no da acceso a nada.</li></ol>${button('Copiar enlace de invitación', 'invite')}</section>
     <section><h2>Documento</h2><ul class="set"><li><div><h3>Copia de seguridad</h3><p class="dim">Descarga todo, con su historial. El archivo no va cifrado: guárdalo en un lugar privado.</p></div>${button('Descargar', 'export')}</li><li><div><h3>Cambiar de documento</h3><p class="dim">El actual sigue en Google Drive</p></div>${button('Cambiar', 'change')}</li></ul></section>
     <section><h2>Sesión</h2><ul class="set"><li><div><h3>${s.user.email}</h3><p class="dim">Al salir se borran los datos de la memoria. En este dispositivo nunca se guardan movimientos ni claves.</p></div>${button('Cerrar sesión', 'out')}</li><li><div><h3>Desvincular la app</h3><p class="dim">Retira el permiso concedido en Google</p></div>${button('Desvincular', 'revoke')}</li></ul></section></div></div>`;
 }
-const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'presupuestos', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, importar: importView };
+const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'presupuestos', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView };
 /** Importar no tiene sitio propio en el menú: forma parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
 const place = view => view === 'importar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 

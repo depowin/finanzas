@@ -10,6 +10,7 @@ import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
+import { deleteCategory, removal } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
 import { icon } from './ui/drawings.js';
 import { isDark, setMode } from './ui/theme.js';
@@ -17,7 +18,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { FORMS, categoryChoices, periodChoices } from './ui/forms.js';
+import { FORMS, fill, fillCategories, fillSubs, periodChoices, reviewTotals } from './ui/forms.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { settle } from './ui/swipe.js';
@@ -123,6 +124,7 @@ const ACTIONS = {
   rule: b => openForm('rule', { kind: b.dataset.kind, rule: state.data.get(b.dataset.kind === 'income' ? 'IncomeRules' : 'RecurringExpenses', b.dataset.id) }),
   'end-rule': b => confirm('¿Dejar de repetirlo? Lo ya anotado se conserva.') && change(() => endRule(s.model, b.dataset.kind, b.dataset.id), 'Ya no se repetirá'),
   'month-moves': b => openForm('month-moves', { type: b.dataset.kind, index: pagerIndex() }),
+  'spend-moves': b => openForm('month-moves', { type: 'expense', index: s.report ?? s.model.current, category: b.dataset.id || null }),
   'new-jar': () => openForm('new-jar', {}),
   budget: b => { const index = pagerIndex(), id = b.dataset.id; openForm('budget', { categoryId: id, index, amount: id ? s.model.result(index).budgets.find(x => x.categoryId === id).limit : null }); },
   'delete-budget': b => { const { index } = form.data, own = s.model.data.budgets.some(x => x.categoryId === b.dataset.id && x.periodId && x.periodId === s.model.periods[index].row?.id); return change(() => saveBudget(s.model, { categoryId: b.dataset.id, amount: null, onlyIndex: own ? index : null }), 'Presupuesto quitado'); },
@@ -131,7 +133,10 @@ const ACTIONS = {
   'contribute-all': () => change(() => contributeAll(s.model), 'Dinero apartado'),
   'undo-reserve': b => change(() => undoReserveMovement(s.model, b.dataset.id), 'Apunte deshecho'),
   'use-savings': () => openForm('use-savings', {}),
-  category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'delete-category': b => erase('Categories', b.dataset.id, 'Categoría borrada'),
+  category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
+  'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form [name=sub]')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
+  'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
   'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
@@ -151,8 +156,9 @@ const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
 function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; fit(); }
 /** Muestra solo los campos que corresponden a lo elegido. */
-function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); }
-const fill = (select, list) => { const old = select.value; render(select, list.map(([k, t]) => html`<option value="${k}">${t}</option>`)); select.value = list.some(([k]) => k === old) ? old : list[0][0]; };
+function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); f.querySelectorAll('[data-new]').forEach(x => { x.hidden = f.elements[x.dataset.new].value !== 'new'; });
+  const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('subId') || now.get('categoryId') || '') === twins.dataset.twins;
+  if (form.name === 'budget-review') { const sums = reviewTotals(now, form.data.blocks); f.querySelectorAll('[data-block]').forEach(x => { const i = x.dataset.block; x.textContent = !sums ? '…' : formatMoney(i === 'all' ? sums.reduce((a, b) => a + b, 0) : sums[i]); }); } }
 
 /** Guarda, vuelve a dibujar y avisa. Tras un fallo de red, primero relee por si el cambio sí llegó. */
 async function store(fn, message, moved) {
@@ -176,10 +182,10 @@ async function scan(file) {
   let r; try { r = await scanReceipt(file, s.model.today, tell); } catch (e) { return tell(explain(e)); } if (!open()) return;
   // Si no se lee ni el total ni la fecha, el nombre tampoco es de fiar.
   if (!r.sure && !r.date) r.merchant = '';
-  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; fit(); } fill(f.elements.categoryId, categoryChoices(s, 'expense'));
+  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; fit(); } fillCategories(s, f, 'expense');
   if (r.amount && r.sure) { set('amount', moneyInput(r.amount)); seen.push(`total de ${formatMoney(r.amount)}`); }
   if (r.date) { set('date', r.date); fill(f.elements.period, periodChoices(s, r.date)); seen.push(`fecha ${formatDate(r.date)}`); }
-  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); set('categoryId', suggest({ payee: r.merchant, text: '', kind: '', amount: -1 }, buildBook(s.model.data)) ?? ''); seen.push(r.merchant); }
+  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); fillCategories(s, f, 'expense', suggest({ payee: r.merchant, text: '', kind: '', amount: -1 }, buildBook(s.model.data)) ?? ''); seen.push(r.merchant); }
   const twin = r.sure && s.model.data.transactions.find(t => t.amount === -r.amount && (t.bankDate || t.expectedDate) === (r.date ?? s.model.today));
   tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', twin ? `Ojo: ya hay un gasto igual ese día, «${twin.description}».` : ''].filter(Boolean).join(' '));
   if (!r.sure) f.elements.amount.focus({ preventScroll: true });
@@ -230,8 +236,9 @@ document.addEventListener('change', e => {
   if (t.dataset.what) { const n = +t.dataset.what, more = choose(imp, n, t.value); review(`[data-what="${n}"]`); return more && say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); }
   if (f?.id === 'columns') { if (t.name === 'way') f.className = t.value; return; }
   if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
-  fit(); if (form.name !== 'movement') return;
-  if (t.name === 'type' && t.value !== 'transfer') fill(f.elements.categoryId, categoryChoices(s, t.value));
+  if (t.name === 'type' && t.value !== 'transfer' && f.elements.subId) fillCategories(s, f, t.value);
+  if (t.name === 'categoryId' && f.elements.subId) fillSubs(s, f);
+  fit(); if (t.value === 'new' && ['categoryId', 'subId'].includes(t.name)) $(`[data-new=${t.name}] input`, f).focus(); if (form.name !== 'movement') return;
   if (t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
 });
 document.addEventListener('submit', e => {
@@ -244,7 +251,7 @@ document.addEventListener('submit', e => {
   if (e.target.id !== 'form') return;
   busy(async () => {
     // Repetir el mismo envío reutiliza los mismos identificadores, así que nunca duplica.
-    const key = JSON.stringify([...fields]), out = form.sent?.key === key ? form.sent.out : FORMS[form.name].save(s, fields, form.draft); form.sent = { key, out };
+    const key = JSON.stringify([...fields]), out = form.sent?.key === key ? form.sent.out : FORMS[form.name].save(s, fields, form.draft); form.sent = { key, out }; if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
     await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(out.changes), out.message, out.pour);

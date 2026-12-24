@@ -36,7 +36,7 @@ export function planImport(model, { statement, accountId, investmentId = null, c
     for (const t of pending) {
       const d = Math.abs(days(when(t), r.date)); if (used.has(t.id) || d > PLAN || Math.sign(t.amount) !== Math.sign(r.amount)) continue;
       // Un recibo que cambia de importe se reconoce por quien lo cobra o, si llega casi en su día, por su categoría.
-      const known = book.byRule.get(t.incomeRuleId || t.recurringExpenseId)?.has(payeeKey(realPayee(r))), similar = known || alike(said(r), t.merchant || t.description) || (d <= NEAR && t.categoryId && t.categoryId === category(r)), ratio = r.amount / t.amount;
+      const known = book.byRule.get(t.incomeRuleId || t.recurringExpenseId)?.has(payeeKey(realPayee(r))), similar = known || alike(said(r), t.merchant || t.description) || (d <= NEAR && t.categoryId && book.tree.root(t.categoryId) === book.tree.root(category(r))), ratio = r.amount / t.amount;
       if (ratio === 1) pairs.push([d + (similar ? 0 : 3), r, t.virtual ? 'expected' : 'join', t]); else if (similar && t.type !== 'transfer' && ratio > (known ? 0.5 : 0.75) && ratio < (known ? 2 : 1.34)) pairs.push([20 + d, r, t.virtual ? 'expected' : 'join', t]);
     }
   }

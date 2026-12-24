@@ -41,7 +41,7 @@ Cada cuenta empieza el día de su saldo inicial. Si el extracto trae movimientos
 
 ## Categoría propuesta
 
-Por orden: reglas de la familia (Configuración), la última categoría dada al mismo nombre, el código de comercio si el archivo lo trae y palabras conocidas. Si nada encaja, queda sin categoría.
+Por orden: reglas de la familia (Categorías), la última categoría dada al mismo nombre, el código de comercio si el archivo lo trae y palabras conocidas. Con las palabras conocidas se propone la subcategoría cuando solo hay una que encaje; con dos posibles, la categoría. Si nada encaja, queda sin categoría.
 
 ## Maquetas de PDF
 

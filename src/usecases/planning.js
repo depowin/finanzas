@@ -1,4 +1,4 @@
-// Presupuestos, ingresos y gastos que se repiten, categorías y tipo de periodo. Devuelven cambios para DataProvider.commit().
+// Presupuestos, ingresos y gastos que se repiten y tipo de periodo. Devuelven cambios para DataProvider.commit().
 import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
 import { addDays, formatDate } from '../domain/dates.js';
@@ -45,10 +45,6 @@ export function endRule(model, kind, id) {
 /** Una regla que ya no volverá a ocurrir. */
 export const isOver = (model, kind, rule) => Boolean(rule.endDate) && nextDate(model, kind, rule) === null;
 
-export function saveCategory(model, record) {
-  if (model.data.categories.some(c => c.id !== record.id && c.kind === record.kind && c.name.toLowerCase() === record.name.toLowerCase())) throw new AppError('Ya existe una categoría con ese nombre.');
-  return [change('Categories', record)];
-}
 /** entries: filas de la hoja Config. */
 export function savePeriodType(entries, { type, startDay }) {
   if (type === 'customCycle' && !(startDay >= 1 && startDay <= 28)) throw new AppError('Elige un día entre 1 y 28.');

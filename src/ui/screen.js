@@ -1,20 +1,28 @@
 // Reúne lo que necesitan las pantallas: datos del modelo, nombres y lo que la persona tiene abierto.
+import { categoryTree } from '../domain/categories.js';
 import { forecast } from '../domain/forecast.js';
 import { chart } from './chart.js';
+import { look } from './drawings.js';
 import { notices } from './views.js';
 
 const PAST = 6, FUTURE = 8;
 export function screen({ provider, user, model, memory }) {
-  const { data } = model, byName = (a, b) => a.name.localeCompare(b.name, 'es'), categories = new Map(data.categories.map(c => [c.id, c])), names = new Map(data.accounts.map(a => [a.id, a.name])), users = provider.list('Users').sort(byName), current = model.result(model.current), now = model.periods[model.current];
+  const { data } = model, byName = (a, b) => a.name.localeCompare(b.name, 'es'), categories = new Map(data.categories.map(c => [c.id, c])), tree = categoryTree(data.categories), same = new Map(), names = new Map(data.accounts.map(a => [a.id, a.name])), users = provider.list('Users').sort(byName), current = model.result(model.current), now = model.periods[model.current];
   // Una transferencia son dos filas; en pantalla es una sola.
   const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
   const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
+  for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
   const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null; const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: model.accounts.slice().sort(byName), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
     uses: new Map(data.reserveMovements.filter(m => m.kind === 'use').map(m => [m.transactionId, m.reserveId])),
-    category: id => categories.get(id), person: email => users.find(u => u.email === email)?.name ?? email,
+    tree, category: id => categories.get(id),
+    /** «Ocio › Restaurantes», y el nombre corto: solo «Restaurantes», salvo que haya otra igual. */
+    label: id => tree.label(id), brief: id => { const c = categories.get(id); return c && same.get(c.name) > 1 ? tree.label(id) : c?.name ?? null; },
+    /** Una subcategoría lleva el color de su categoría y su propio dibujo, si lo tiene. */
+    look: id => { const own = look(categories.get(id)?.name), p = tree.parent(id), up = p && look(categories.get(p).name); return up ? { icon: own.icon === 'tarro' ? up.icon : own.icon, color: up.color } : own; },
+    person: email => users.find(u => u.email === email)?.name ?? email,
     transferText: t => { const p = pairs.get(t.transferId) ?? [t], out = p.find(x => x.amount < 0), into = p.find(x => x.amount > 0); return `de ${names.get(out?.accountId) ?? 'otra cuenta'} a ${names.get(into?.accountId) ?? 'otra cuenta'}`; },
     /** Compras, ventas y cambios de valor: van en Inversiones, no con los movimientos del banco. */
     invested: t => investments.has(t.accountId) || Boolean(t.transferId && pairs.get(t.transferId)?.some(x => investments.has(x.accountId))),

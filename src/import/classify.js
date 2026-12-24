@@ -1,4 +1,5 @@
 // Clasificación automática. Manda lo que ha decidido la familia: primero sus reglas, después cómo clasificó antes a quien cobra o paga.
+import { categoryTree } from '../domain/categories.js';
 import { plain } from './values.js';
 
 const DROP = new Set('gmbh ag kg kgaa ug ohg gbr mbh se ev eg co und the der die das dem sagt danke visa card karte girocard kartenzahlung kartentransaktion lastschrift gutschrift ueberweisung uberweisung sepa payment zahlung sumup izettle zettle paypal europe sarl cie sca www de com net filiale fil sucursal sl sa nr'.split(' '));
@@ -24,6 +25,16 @@ const HINTS = [
   [/darlehen|\bkredit\b|tilgung|prestamo/, [], /prestamo|credito/]
 ], INCOME = [[/gehalt|\blohn\b|bezuge|nomina|sueldo|salary/, /sueldo|nomina|salario/], [/kindergeld|elterngeld|wohngeld|familienkasse|\bayuda\b/, /ayuda|subsidio/], [/zins|interes|dividend|ausschuttung|interest/, /interes|dividend|rendimiento/]];
 
+/** [texto del movimiento, subcategoría]. Solo se propone si la familia tiene una sola subcategoría con ese nombre dentro de lo que toca. */
+const FINER = [
+  [/apotheke|farmacia/, /farmacia/], [/zahnarzt|\barzt\b|\bpraxis\b|klinik|krankenhaus/, /medic|dentista/], [/optik/, /optica|gafas/], [/rossmann|dm drogerie|dm fil/, /drogueria|higiene/], [/backerei|panaderia/, /panaderia/],
+  [/\b(aral|shell|esso|jet)\b|tankstelle|gasolinera/, /combustible|gasolina|diesel/], [/parkhaus/, /aparcamiento|parking/], [/\b(bvg|mvg|hvv|rmv|vrr|flixbus)\b|deutsche bahn|db vertrieb|deutschlandticket/, /publico|\b(tren|bus|billetes)\b/],
+  [/\bstrom\b|electricidad/, /\bluz\b|electric/], [/\bgas\b/, /\bgas\b|calefaccion/], [/telekom|vodafone|telefonica|\bo2\b|1&1/, /internet|telefono|movil/], [/rundfunk/, /\b(radio|tv|television)\b/], [/\bmiete\b|kaltmiete|warmmiete|\balquiler\b|hipoteca/, /alquiler|hipoteca/],
+  [/deichmann|schuhe/, /calzado|zapatos/], [/\b(kita|hort|schule)\b|kindergarten|colegio|escuela/, /escuela|colegio|guarderia|\b(kita|hort)\b/], [/spielwaren|smyths/, /juguetes/],
+  [/netflix|spotify|disney/, /suscripcion|netflix|spotify|disney/], [/\bkino\b/, /\bcine\b/], [/restaurant|\bcafe\b|pizz|gasthaus|imbiss|mcdonald|burger/, /restaurante|comer fuera/],
+  [/kindergeld/, /kindergeld|por hijos/], [/wohngeld/, /wohngeld|vivienda/], [/dividend|ausschuttung/, /dividend/]
+];
+
 /** Prepara lo aprendido de los movimientos ya guardados. */
 export function buildBook({ transactions, categories, categoryRules = [] }) {
   const kinds = new Map(categories.map(c => [c.id, c.kind])), keys = new Map(), firsts = new Map(), byRule = new Map();
@@ -33,15 +44,15 @@ export function buildBook({ transactions, categories, categoryRules = [] }) {
     const side = t.amount < 0 ? '-' : '+', first = key.split(' ')[0]; keys.set(side + key, t.categoryId); if (first.length > 3) firsts.set(side + first, (firsts.get(side + first) ?? new Set()).add(t.categoryId));
   }
   const rules = categoryRules.filter(r => kinds.has(r.categoryId)).map(r => ({ ...r, find: plain(r.pattern) })).sort((a, b) => (b.priority || 0) - (a.priority || 0) || b.find.length - a.find.length);
-  return { categories, kinds, keys, firsts, rules, byRule };
+  return { categories, tree: categoryTree(categories), kinds, keys, firsts, rules, byRule };
 }
 /** Categoría propuesta para una fila del banco, o null si no hay motivos para proponer ninguna. */
-export function suggest(row, { categories, kinds, keys, firsts, rules }) {
+export function suggest(row, { categories, tree, kinds, keys, firsts, rules }) {
   const who = realPayee(row), all = plain(`${who} ${row.payee} ${row.text} ${row.kind}`), side = row.amount < 0 ? '-' : '+', key = payeeKey(who), kind = row.amount < 0 ? 'expense' : 'income';
   const rule = rules.find(r => all.includes(r.find) && (row.amount > 0 || kinds.get(r.categoryId) === 'expense')); if (rule) return rule.categoryId;
   if (key && keys.has(side + key)) return keys.get(side + key);
   const first = firsts.get(side + key.split(' ')[0]); if (first?.size === 1) return [...first][0];
-  const named = test => categories.filter(c => c.kind === kind).find(c => test.test(plain(c.name)))?.id ?? null, mcc = Number(row.mcc);
-  if (kind === 'income') { const hit = INCOME.find(([t]) => t.test(all)); return hit ? named(hit[1]) : null; }
-  const hit = HINTS.find(([, codes]) => mcc && codes.some(([a, b]) => mcc >= a && mcc <= b)) ?? HINTS.find(([t]) => t.test(all)); return hit ? named(hit[2]) : null;
+  const mine = categories.filter(c => c.kind === kind), mcc = Number(row.mcc), hit = kind === 'income' ? INCOME.find(([t]) => t.test(all)) : HINTS.find(([, codes]) => mcc && codes.some(([a, b]) => mcc >= a && mcc <= b)) ?? HINTS.find(([t]) => t.test(all));
+  const main = hit ? mine.find(c => tree.isRoot(c) && hit.at(-1).test(plain(c.name)))?.id ?? null : null, finer = FINER.find(([t]) => t.test(all)), subs = finer ? mine.filter(c => !tree.isRoot(c) && finer[1].test(plain(c.name))) : [], inside = subs.filter(c => tree.parent(c.id) === main);
+  return inside.length === 1 ? inside[0].id : !inside.length && subs.length === 1 ? subs[0].id : main;
 }
