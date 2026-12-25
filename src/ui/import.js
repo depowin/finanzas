@@ -143,7 +143,7 @@ function review(s) {
     ${pdfSection(place)}
     ${!fresh.length && !linked.length && !fills.length && html`<p class="empty">${early.length ? `De momento no se guardará nada: ${known.length ? 'lo demás está ya registrado' : `todo es de antes del ${formatDate(plan.account.openingDate)}`}.` : `No hay nada nuevo en este archivo: ${known.length ? 'todo está ya registrado' : 'ningún movimiento se puede guardar'}.`}</p>`}
     ${group('doubt', 'Revisa estos', '', doubtful)}
-    ${group('unsorted', 'Asígnalos tú', 'La app no los reconoce. Al elegir una categoría, se aplica a los que tienen el mismo nombre y se recordará la próxima vez.', unsorted)}
+    ${group('unsorted', 'Asígnalos tú', `La app no los reconoce. Al elegir una categoría, se aplica a los que tienen el mismo nombre y se recordará la próxima vez.${unsorted.some(r => r.each) ? ' En tiendas donde hay de todo, se elige compra a compra.' : ''}`, unsorted)}
     ${group('vague', 'Falta la subcategoría', 'La app sabe la categoría, pero no cuál de sus subcategorías. Puedes dejarlos así.', vague)}
     ${group('linked', 'Se unen a lo que ya teníais', 'No se duplican: cada uno queda confirmado con la fecha y el importe del banco.', linked)}
     ${group('fill', 'Ya estaban, pero sin categoría', 'No se añaden otra vez: solo reciben la categoría.', fills)}

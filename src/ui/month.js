@@ -51,11 +51,11 @@ function homePage(s, i) {
       : html`<section>${head('Gastos más altos')}${spent.length ? html`<ul class="rows">${spent.map(t => movementRow(s, t))}</ul>` : empty('Este mes no tiene gastos.')}</section>`}</div></div>`;
 }
 
-const FILTERS = [['todos', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos'], ['transfer', 'Entre cuentas'], ['pending', 'Pendientes']];
+const FILTERS = [['todos', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos'], ['internet', 'Por internet'], ['transfer', 'Entre cuentas'], ['pending', 'Pendientes']];
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function movementsPage(s, i) {
   const q = plain(s.query), now = i === s.model.current, date = t => t.bankDate || t.expectedDate || t.budgetDate;
-  const show = t => !s.invested(t) && (s.filter === 'todos' || (s.filter === 'pending' ? t.status !== 'posted' : t.type === s.filter)) && (!q || plain([t.description, t.merchant, t.notes, s.label(t.categoryId), t.type === 'transfer' ? s.transferText(t) : '', formatMoney(Math.abs(t.amount))].filter(Boolean).join(' ')).includes(q));
+  const show = t => !s.invested(t) && (s.filter === 'todos' || (s.filter === 'pending' ? t.status !== 'posted' : s.filter === 'internet' ? s.online(t) : t.type === s.filter)) && (!q || plain([t.description, t.merchant, t.notes, ...s.shares(t).map(x => s.label(x.categoryId)), t.type === 'transfer' ? s.transferText(t) : '', formatMoney(Math.abs(t.amount))].filter(Boolean).join(' ')).includes(q));
   const all = s.movements(i), posted = all.filter(t => t.status === 'posted' && show(t)).sort((a, b) => date(b).localeCompare(date(a)) || b.updatedAt.localeCompare(a.updatedAt));
   const waiting = now ? [...s.model.result(i).due, ...all.filter(t => t.type === 'transfer' && t.status !== 'posted')].filter(show).sort((a, b) => date(a).localeCompare(date(b))) : [], later = now ? s.later().filter(show) : [];
   const group = (title, list) => list.length > 0 && html`<h2 class="group">${title}</h2><ul class="rows">${list.map(t => movementRow(s, t))}</ul>`;

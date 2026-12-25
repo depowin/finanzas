@@ -126,6 +126,9 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 /* Archivo con varias cuentas: qué es cada una de las suyas */
 .rows>.match{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 0 16px}.match p{overflow-wrap:anywhere}.match p:first-child{font-weight:600}.match p small{font-weight:400}.match .dim{font-size:15px;line-height:1.45}
 @media(min-width:720px){.rows>.match{grid-template-columns:minmax(0,1fr) 300px;align-items:center;gap:20px}}
+@media(min-width:720px){.chips{flex-wrap:wrap}}
+/* Un pago dividido en varias categorías */
+.pieces{display:grid;gap:14px}.pieces:empty{display:none}.piece{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:6px 8px;align-items:stretch}.piece .head{grid-column:1/-1;margin:0 0 -8px;font-weight:500;font-size:15px;align-items:center}.piece input{margin:0;text-align:right}.sorting .imp:has(div.check) .linked{margin-left:0}
 /* Extractos guardados en Drive */
 .two-ways{display:grid;gap:14px}.two-ways section{background:var(--soft);border-radius:18px;padding:18px 20px;display:grid;gap:8px;justify-items:start;align-content:start}.two-ways h2{margin:0}.two-ways .btn{margin-top:6px}
 .year{margin-top:22px}.year>ul>li{padding:10px 0 14px}.year>ul>li+li{border-top:1px solid var(--line)}.year p{margin:0;font-weight:500;overflow-wrap:anywhere}.twelve{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:8px 0 0;padding:0;list-style:none}.m{display:grid;place-items:center;height:46px;border-radius:9px;font-size:14px;font-weight:600;color:var(--dim)}.m.missing{border:2px dashed light-dark(#8a7391,#8f80c9)}.m.none,.m.later{font-weight:400;opacity:.65}

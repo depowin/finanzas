@@ -6,6 +6,8 @@ import { periodOf } from '../domain/periods.js';
 import { payeeKey } from '../import/classify.js';
 import { plain } from '../import/values.js';
 import { follow, saveSalaryRule } from './salaries.js';
+import { movePartsTo } from './split.js';
+import { sellsAll } from '../import/shops.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 
@@ -28,7 +30,7 @@ export function saveCategory(model, record, fresh = null) {
 }
 
 /** Quién usa una categoría. Las reglas de clasificación también cuentan: apuntan a ella. */
-function usesOf({ data }, id) { return ['transactions', 'incomeRules', 'recurringExpenses', 'categoryRules'].map(k => data[k].filter(x => x.categoryId === id)); }
+function usesOf({ data }, id) { return [data.transactions.filter(t => t.categoryId === id || data.sharesOf.partsOf(t).some(p => p.categoryId === id)), ...['incomeRules', 'recurringExpenses', 'categoryRules'].map(k => data[k].filter(x => x.categoryId === id))]; }
 /** Lo que pasaría al borrarla: cuántos movimientos cambian y a qué categoría van. */
 export const removal = (model, id) => ({ count: usesOf(model, id)[0].length, parent: model.data.categories.find(c => c.id === categoryTree(model.data.categories).parent(id)) ?? null });
 /** Borra una categoría. Lo que usaba una subcategoría pasa a su categoría; una principal en uso no se puede borrar. */
@@ -39,7 +41,7 @@ export function deleteCategory(model, id) {
   if (!parentId && [moves, ...rest].some(x => x.length)) throw new AppError(`«${record.name}» se está usando${moves.length ? ` en ${moves.length === 1 ? '1 movimiento' : `${moves.length} movimientos`}` : ' en un ingreso o gasto fijo o en una regla'}. Cámbiale el nombre o ponla dentro de otra categoría.`);
   if (moves.some(t => periodOf(model.periods, t.budgetDate)?.closed)) throw new AppError(`«${record.name}» se usa en meses ya cerrados, así que no se puede borrar. Puedes cambiarle el nombre.`);
   const [incomes, fixed, rules] = rest, to = table => x => change(table, { ...x, categoryId: parentId });
-  return [...moves.map(to('Transactions')), ...incomes.map(to('IncomeRules')), ...fixed.map(to('RecurringExpenses')), ...rules.map(to('CategoryRules')), ...budgets.filter(b => b.categoryId === id).map(b => gone('Budgets', b)), gone('Categories', record)];
+  return [...moves.filter(t => t.categoryId === id).map(to('Transactions')), ...movePartsTo(model, new Map([[id, parentId]])), ...incomes.map(to('IncomeRules')), ...fixed.map(to('RecurringExpenses')), ...rules.map(to('CategoryRules')), ...budgets.filter(b => b.categoryId === id).map(b => gone('Budgets', b)), gone('Categories', record)];
 }
 
 /** Une una categoría con otra: lo que era de la primera pasa a la segunda y la primera desaparece. Si las dos tienen límite, queda el de la segunda. */
@@ -52,7 +54,7 @@ export function joinCategories(model, fromId, toId, inside = false) {
   // Si alguna de las que desaparecen se había elegido como sueldo, lo pasa a ser la que queda.
   const { picked, days } = model.salaries, pay = !inside && picked?.some(id => into.has(id)) ? saveSalaryRule(model, { days, categories: [...new Set(picked.map(id => into.get(id) ?? id))] }) : [];
   const moved = table => x => change(table, { ...x, categoryId: toId }), limits = budgets.filter(b => b.categoryId === fromId), taken = new Set(budgets.filter(b => b.categoryId === toId).map(b => b.periodId ?? ''));
-  return [...pay, ...recategorize(model, moves, toId), ...incomes.map(moved('IncomeRules')), ...fixed.map(moved('RecurringExpenses')), ...rules.map(moved('CategoryRules')),
+  return [...pay, ...recategorize(model, moves.filter(t => t.categoryId === fromId), toId), ...(inside ? [] : movePartsTo(model, into)), ...incomes.map(moved('IncomeRules')), ...fixed.map(moved('RecurringExpenses')), ...rules.map(moved('CategoryRules')),
     ...limits.map(b => taken.has(b.periodId ?? '') ? { table: 'Budgets', op: 'delete', record: { id: b.id, version: b.version } } : change('Budgets', { ...b, categoryId: toId })),
     ...subs.flatMap(x => { const twin = twinOf(x); return twin ? joinCategories(model, x.id, twin.id, true) : [change('Categories', { ...x, parentId: toId })]; }),
     { table: 'Categories', op: 'delete', record: { id: from.id, version: from.version } }];
@@ -73,9 +75,9 @@ export function addSubs(model, picked) {
   return picked.flatMap(({ rootId, name }) => saveCategory(model, { id: newId(), name, kind: model.data.categories.find(c => c.id === rootId)?.kind, parentId: rootId }));
 }
 
-/** Los demás movimientos con el mismo nombre y la misma categoría que este, en meses sin cerrar. */
+/** Los demás movimientos con el mismo nombre y la misma categoría que este, en meses sin cerrar. En una tienda donde hay de todo, cada compra va por su lado. */
 export function twins(model, t) {
-  const key = x => `${x.amount < 0 ? '-' : '+'}${payeeKey(x.merchant || x.description)}`, mine = key(t); if (mine.length < 2 || !['income', 'expense'].includes(t.type)) return [];
+  const key = x => `${x.amount < 0 ? '-' : '+'}${payeeKey(x.merchant || x.description)}`, mine = key(t); if (mine.length < 2 || !['income', 'expense'].includes(t.type) || (t.type === 'expense' && sellsAll(t.merchant || t.description))) return [];
   return model.data.transactions.filter(x => x.id !== t.id && x.type === t.type && x.categoryId === t.categoryId && key(x) === mine && !periodOf(model.periods, x.budgetDate)?.closed);
 }
 /** Al pasar a ser un sueldo, o dejar de serlo, cuenta para el mes que le toque. */

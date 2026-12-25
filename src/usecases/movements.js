@@ -6,6 +6,7 @@ import { formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
 import { ACCOUNT_ORDER } from '../domain/accounts.js';
 import { assertSpends } from './misplaced.js';
+import { readySplit, setParts } from './split.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 const remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
@@ -19,7 +20,7 @@ function assertAccount(model, accountId, bankDate) {
 /** Fecha presupuestaria para que un movimiento cuente en el periodo elegido, conservando la fecha del banco. */
 export const budgetDateFor = (date, period) => date < period.from ? period.from : date > period.to ? period.to : date;
 
-/** input: { id?, version?, type, amount (céntimos, positivo), refund, accountId, toAccountId, date, posted, budgetDate, description, categoryId, merchant, notes, reserveId, incomeRuleId, recurringExpenseId, expectedDate } */
+/** input: { id?, version?, type, amount (céntimos, positivo), refund, accountId, toAccountId, date, posted, budgetDate, description, categoryId, merchant, notes, reserveId, incomeRuleId, recurringExpenseId, expectedDate, parts: [{ key, categoryId, amount }] si se divide } */
 export function saveMovement(model, input) {
   const { data, today } = model, old = input.id ? data.transactions.find(t => t.id === input.id) : null;
   if (!(input.amount > 0)) throw new AppError('Escribe un importe mayor que cero, por ejemplo 25,00.');
@@ -36,8 +37,9 @@ export function saveMovement(model, input) {
     return [leg(out, input.accountId, -input.amount), leg(into, input.toAccountId, input.amount)];
   }
   const id = input.id ?? newId(), amount = input.type === 'income' || input.refund ? input.amount : -input.amount;
-  const tx = { ...(old ?? {}), id, ...common, type: input.type, accountId: input.accountId, amount, description: input.description, categoryId: input.categoryId || null, merchant: input.merchant || null, incomeRuleId: input.incomeRuleId ?? old?.incomeRuleId ?? null, recurringExpenseId: input.recurringExpenseId ?? old?.recurringExpenseId ?? null };
-  const changes = [change('Transactions', tx)], use = data.reserveMovements.find(m => m.kind === 'use' && m.transactionId === id);
+  const { categoryId, parts } = readySplit(input.amount, input.categoryId || null, input.type === 'expense' ? input.parts ?? [] : []);
+  const tx = { ...(old ?? {}), id, ...common, type: input.type, accountId: input.accountId, amount, description: input.description, categoryId, merchant: input.merchant || null, incomeRuleId: input.incomeRuleId ?? old?.incomeRuleId ?? null, recurringExpenseId: input.recurringExpenseId ?? old?.recurringExpenseId ?? null };
+  const changes = [change('Transactions', tx), ...(input.parts || input.type !== 'expense' ? setParts(model, id, parts) : [])], use = data.reserveMovements.find(m => m.kind === 'use' && m.transactionId === id);
   const reserveId = input.type === 'expense' && !input.refund ? input.reserveId || null : null;
   if (reserveId) {
     const inside = reserveBalance(model, reserveId, id), covered = Math.min(input.amount, inside);
@@ -52,7 +54,7 @@ export function reserveBalance({ data }, reserveId, exceptTransaction) { return 
 export function deleteMovement(model, id) {
   const t = model.data.transactions.find(x => x.id === id); if (!t) throw new AppError('Ese movimiento ya no existe.'); assertOpen(model, t.budgetDate);
   const group = t.transferId ? model.data.transactions.filter(x => x.transferId === t.transferId) : [t];
-  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x))];
+  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, [])];
 }
 /** «Esta vez no»: la ocurrencia deja de estar prevista. */
 export const skipOccurrence = o => [{ table: 'Transactions', op: 'discard', record: { accountId: o.accountId, budgetDate: o.budgetDate, expectedDate: o.expectedDate, description: o.description, amount: o.amount, type: o.type, status: 'planned', categoryId: o.categoryId, incomeRuleId: o.incomeRuleId ?? null, recurringExpenseId: o.recurringExpenseId ?? null } }];

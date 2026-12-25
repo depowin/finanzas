@@ -2,6 +2,7 @@
 // Total = ahorro libre + reservas + comprometido + disponible + desfase. Las fórmulas están en docs/FINANCIAL_RULES.md.
 import { categoryTree } from './categories.js';
 import { occurrences } from './recurrence.js';
+import { sharing } from './shares.js';
 
 export const sum = (list, f = x => x) => list.reduce((a, x) => a + f(x), 0);
 const minDate = (a, b) => a < b ? a : b;
@@ -13,6 +14,9 @@ export function balances({ accounts, transactions }, date) {
   for (const t of transactions) if (t.status === 'posted' && t.bankDate <= date) moved.set(t.accountId, (moved.get(t.accountId) || 0) + t.amount);
   return accounts.map(a => ({ ...a, balance: a.openingDate <= date ? a.openingBalance + (moved.get(a.id) || 0) : 0 }));
 }
+
+/** Lo gastado en cada categoría, de más a menos. shares: lo que devuelve sharesOf. */
+export function byCategory(shares) { const all = new Map(); for (const x of shares) all.set(x.categoryId, (all.get(x.categoryId) ?? 0) - x.amount); return [...all].map(([categoryId, amount]) => ({ categoryId, amount })).sort((a, b) => b.amount - a.amount); }
 
 export function computePeriod(data, period, today) {
   const { transactions, reserves, reserveMovements } = data, { from, to } = period, isCurrent = from <= today && today <= to, date = minDate(to, today);
@@ -61,11 +65,13 @@ export function computePeriod(data, period, today) {
   const available = income - expense + adjustments - kept - resFromPeriod + resUsed + savingsTransfer - committed;
 
   // El límite de una categoría incluye el gasto de sus subcategorías. inside: además está dentro del límite de su categoría, así que no se suma otra vez.
-  const tree = categoryTree(data.categories ?? []), of = cat => t => t.type === 'expense' && tree.within(cat, t.categoryId);
-  const spentIn = cat => 0 - sum(now.filter(of(cat)), t => t.amount + (useOf.get(t.id) || 0)), waitIn = cat => sum(due.filter(of(cat)), t => -t.amount - t.covered);
+  const tree = categoryTree(data.categories ?? []), of = cat => x => tree.within(cat, x.categoryId), sharesOf = data.sharesOf ?? sharing(data.config);
+  // Un pago dividido cuenta en cada categoría por su parte.
+  const paid = now.filter(t => t.type === 'expense').flatMap(t => sharesOf(t, useOf.get(t.id) || 0)), owed = due.filter(t => t.type === 'expense').flatMap(t => sharesOf(t, t.covered));
+  const spentIn = cat => 0 - sum(paid.filter(of(cat)), x => x.amount + x.covered), waitIn = cat => sum(owed.filter(of(cat)), x => -x.amount - x.covered);
   const limits = new Map(); for (const b of data.budgets) if (!b.periodId) limits.set(b.categoryId, b); for (const b of data.budgets) if (b.periodId && b.periodId === period.row?.id) limits.set(b.categoryId, b);
   const budgets = [...limits.values()].map(b => { const spent = spentIn(b.categoryId), wait = waitIn(b.categoryId); return { categoryId: b.categoryId, limit: b.amount, spent, wait, left: b.amount - spent - wait, ...(limits.has(tree.parent(b.categoryId)) ? { inside: true } : {}) }; });
-  const spending = [...new Set(now.filter(t => t.type === 'expense').map(t => t.categoryId))].map(categoryId => ({ categoryId, amount: -sum(now.filter(t => t.type === 'expense' && t.categoryId === categoryId), t => t.amount) })).sort((a, b) => b.amount - a.amount);
+  const spending = byCategory(paid);
 
   return { date, accounts, total, transit, illiquid: sum(accounts.filter(a => !a.liquid), a => a.balance), income, expense, adjustments, kept, saving: income - expense, reserves: reserveRows, reservesOpen, reserved, resFromPeriod, resFromSavings, resUsed, savingsTransfer, due, ahead, committed, expected, openingSavings, saved, available, projected: available + expected, shift, budgets, spending,
     ok: total === saved + reserved + committed + available + shift };

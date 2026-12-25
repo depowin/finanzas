@@ -65,6 +65,10 @@ Sirve igual al importar, al anotar a mano y para lo que ya está guardado. La ha
 3. **El nombre de una categoría escrito en el movimiento.**
 4. **Comercios y conceptos habituales** (`src/import/known.js`), por el código de comercio si el archivo lo trae o por el texto. La lista no contiene categorías: dice qué nombres de categoría encajan, y se buscan entre las de la familia.
 
+**Tiendas donde hay de todo** (`src/import/shops.js`): el paso 2 no se aplica, porque cada compra puede ser de una categoría distinta. La app pregunta por cada una, tanto al importar como en «Asignar categorías», y lo elegido no se copia a las demás. Una regla de la familia sigue mandando.
+
+**Etiqueta «Por internet».** La app la pone sola en las tiendas en línea de esa misma lista y en lo pagado en una web con un intermediario, si no es un servicio. Se puede quitar o poner en cada movimiento, y se recuerda para los siguientes de la misma tienda. No lleva etiqueta una suscripción.
+
 Si varias subcategorías encajan por igual, propone la categoría y avisa de que falta la subcategoría. Si nada encaja, queda sin categoría.
 
 **Al revisar una importación** van primero los que no reconoce («Asígnalos tú») y después los que no tienen subcategoría («Falta la subcategoría»). Lo elegido se aplica a los del mismo nombre.

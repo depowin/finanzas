@@ -4,6 +4,7 @@ import { balances, computePeriod } from './ledger.js';
 import { addMonths } from './dates.js';
 import { fromClosure } from './closing.js';
 import { salaryRule } from './salaries.js';
+import { sharing } from './shares.js';
 
 export function readData(provider) {
   const list = t => provider.list(t);
@@ -19,7 +20,7 @@ export function buildModel(records, today) {
   const first = starts.reduce((a, b) => a < b ? a : b), startDay = Number(data.config.cycleStartDay) || 1;
   const calendar = buildPeriods({ type: data.config.periodType, startDay, stored: data.stored, first, last: addMonths(today, AHEAD) }), periods = calendar.filter(p => p.from <= today), next = calendar[periods.length];
   // Las ocurrencias de un ingreso fijo necesitan saber para qué mes cuenta un sueldo.
-  const salaries = salaryRule(data, calendar); data = { ...data, salaries };
+  const salaries = salaryRule(data, calendar); data = { ...data, salaries, sharesOf: sharing(data.config) };
   const memo = new Map(), live = i => { if (!memo.has(i)) memo.set(i, computePeriod(data, periods[i], today)); return memo.get(i); };
   const closureOf = i => periods[i].closed ? data.closures.find(c => c.periodId === periods[i].row.id) ?? null : null;
   return { data, today, periods, next, calendar, salaries, current: periods.length - 1, accounts: balances(data, today), live, closureOf,

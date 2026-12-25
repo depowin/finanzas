@@ -4,6 +4,7 @@ import { icon, shelfOfJars } from './drawings.js';
 import { button, edit, salaryText, top } from './common.js';
 import { formatMoney } from '../domain/money.js';
 import { formatDate } from '../domain/dates.js';
+import { readParts, SPLIT } from '../domain/shares.js';
 import { ACCOUNT_TYPES } from './forms.js';
 import { ACCOUNT_VIEWS } from './accounts.js';
 import { categoriesView } from './categories.js';
@@ -26,7 +27,7 @@ export const link = ({ user, invited, error, busy }) => html`<div class="gate">$
     : html`<p>Si eres la primera persona de la familia, crea el documento. Se guardará en tu Google Drive y nadie más lo verá hasta que lo compartas.</p><button class="btn main" data-do="create" ${busy ? 'disabled' : ''}>Crear documento familiar</button><button class="btn" data-do="pick" ${busy ? 'disabled' : ''}>Elegir uno que ya existe</button>`}
   <button class="link" data-do="out">Salir</button>${busy && html`<p role="status">${busy}</p>`}</div>`;
 
-const version = (s, table, o) => o.deleted ? 'Borrarlo' : [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.label(o.categoryId), o.value].filter(Boolean).join(', ') || 'Versión';
+const version = (s, table, o) => o.deleted ? 'Borrarlo' : o.key?.startsWith(SPLIT) ? `Pago dividido: ${readParts(o.value).map(p => `${s.label(p.categoryId) ?? 'categoría borrada'} ${formatMoney(p.amount)}`).join(', ')}` : [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.label(o.categoryId), o.value].filter(Boolean).join(', ') || 'Versión';
 export const notices = s => html`${!s.canEdit && html`<p class="why">Puedes consultar los datos, pero no cambiarlos. Pide a quien creó el documento que te comparta la edición en Google Drive.</p>`}
   ${s.conflicts.map(c => html`<section class="why"><h2>Dos cambios a la vez en «${c.options[0].name ?? c.options[0].description ?? 'un dato'}»</h2><p>No se ha perdido ninguno. Elegid con cuál os quedáis.</p>${c.options.map(o => html`<div class="pick"><p>${version(s, c.table, o)} <span class="dim">Guardado por ${s.person(o.updatedBy)}</span></p>${s.canEdit && html`<button type="button" class="btn" data-do="resolve" data-table="${c.table}" data-id="${c.id}" data-commit="${o.commitId}">Quedarme con este</button>`}</div>`)}</section>`)}
   ${s.damaged.length > 0 && html`<p class="why">Hay filas que la app no entiende y no está usando: ${s.damaged.slice(0, 5).map(d => `${d.table}, fila ${d.row}`).join('; ')}${s.damaged.length > 5 ? ` y ${s.damaged.length - 5} más` : ''}. Alguien las cambió a mano. Puedes recuperarlas desde el historial de versiones de Google.</p>`}

@@ -1,6 +1,7 @@
 // Clasificación automática. Manda lo que ha decidido la familia: primero sus reglas, después cómo clasificó antes a quien cobra o paga.
 import { categoryTree } from '../domain/categories.js';
 import { EXPENSES, INCOMES } from './known.js';
+import { sellsAll } from './shops.js';
 import { plain } from './values.js';
 
 const DROP = new Set('gmbh ag kg kgaa ug ohg gbr mbh se ev eg co und the der die das dem sagt danke visa card karte girocard kartenzahlung kartentransaktion lastschrift gutschrift ueberweisung uberweisung sepa payment zahlung sumup izettle zettle paypal europe sarl cie sca www de com net filiale fil sucursal sl sa nr gasto ingreso movimiento'.split(' '));
@@ -43,12 +44,13 @@ export function fitting({ sub = [], label, main, near }, list, tree) {
 /**
  * Categoría de una fila del banco o de un movimiento: { id, whole, others }. whole: se sabe la categoría, pero no cuál de sus subcategorías. others: más candidatas para elegir.
  * Primero las reglas de la familia, después lo que decidió antes con el mismo nombre y al final los conceptos conocidos.
+ * En una tienda donde hay de todo no vale lo que se decidió la última vez: solo una regla o lo que diga el texto.
  * hint: categoría que propone el propio archivo, ya traducida a una de la familia. Va detrás de lo que ha decidido la familia. loose: es de las que valen para todo y solo se usa si no hay nada mejor.
  */
 export function guess(row, { categories, tree, kinds, keys, firsts, rules, names }, only = null) {
   const who = realPayee(row), all = plain(`${who} ${row.payee} ${row.text ?? ''} ${row.kind ?? ''}`), side = row.amount < 0 ? '-' : '+', key = payeeKey(who), kind = only ?? (row.amount < 0 ? 'expense' : 'income'), ok = id => id && (only ? kinds.get(id) === only : row.amount > 0 || kinds.get(id) === 'expense'), root = id => tree.isRoot(categories.find(c => c.id === id));
   const hint = ok(row.hint) && kinds.has(row.hint) ? row.hint : null, rule = rules.find(r => all.includes(r.find) && ok(r.categoryId)), done = (id, others = []) => ({ id, whole: Boolean(id) && id !== hint && root(id) && tree.subs(id).length > 0, others: others.filter(x => x !== id) }); if (rule) return done(rule.categoryId);
-  const seen = firsts.get(side + key.split(' ')[0]), before = [key && keys.get(side + key), seen?.size === 1 && [...seen][0]].find(ok), learned = !before ? hint && !row.loose ? hint : null : hint && root(before) && tree.root(hint) === before ? hint : before, mcc = Number(row.mcc), list = categories.filter(c => c.kind === kind), known = kind === 'income' ? INCOMES : EXPENSES;
+  const seen = firsts.get(side + key.split(' ')[0]), mixed = kind === 'expense' && sellsAll(who), before = mixed ? undefined : [key && keys.get(side + key), seen?.size === 1 && [...seen][0]].find(ok), learned = !before ? hint && !row.loose ? hint : null : hint && root(before) && tree.root(hint) === before ? hint : before, mcc = Number(row.mcc), list = categories.filter(c => c.kind === kind), known = kind === 'income' ? INCOMES : EXPENSES;
   // Si antes solo se eligió la categoría, se busca la subcategoría dentro de ella.
   const within = learned && root(learned) ? list.filter(c => tree.root(c.id) === learned) : list; if (learned && (within.length < 2 || !root(learned))) return done(learned);
   const name = byName(all, within, tree, names), hit = (mcc && known.find(k => k.mcc?.some(([a, b]) => mcc >= a && mcc <= b))) || known.find(k => k.find.test(all)), fits = hit ? fitting(hit, within, tree) : [], pool = name.full ? name.best : fits.length ? fits : name.best, ids = pool.map(c => c.id), one = single(ids), above = single([...new Set(ids.map(id => tree.root(id)))]);

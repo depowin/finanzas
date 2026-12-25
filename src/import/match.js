@@ -4,6 +4,7 @@ import { occurrences } from '../domain/recurrence.js';
 import { periodOf } from '../domain/periods.js';
 import { alike, buildBook, guess, payeeKey, realPayee } from './classify.js';
 import { plain } from './values.js';
+import { sellsAll } from './shops.js';
 
 export const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const when = t => t.bankDate || t.expectedDate || t.budgetDate;
@@ -52,7 +53,7 @@ export function planImport(model, { statement, accountId, investmentId = null, c
   for (const [, r, state, t] of pairs.sort((a, b) => a[0] - b[0])) if (open(r) && !used.has(t.id)) take(r, state, t, alike(said(r), t.merchant || t.description));
 
   const out = rows.map(row => {
-    const reason = skip(row), hit = found.get(row.n), choice = choices.get(row.n) ?? {}, base = { row, n: row.n, state: hit?.state ?? 'new', target: hit?.target ?? null, on: false, what: '', reason: null, problem: null, key: `${row.amount < 0 ? '-' : '+'}${payeeKey(realPayee(row))}` };
+    const reason = skip(row), hit = found.get(row.n), choice = choices.get(row.n) ?? {}, base = { row, n: row.n, state: hit?.state ?? 'new', target: hit?.target ?? null, each: row.amount < 0 && sellsAll(realPayee(row)), on: false, what: '', reason: null, problem: null, key: `${row.amount < 0 ? '-' : '+'}${payeeKey(realPayee(row))}` }; if (base.each) base.key += ` ${row.n}`;
     if (reason) return { ...base, state: 'skip', reason, early: !row.skip && early(row) };
     if (base.state === 'known') { const { type, categoryId, budgetDate } = hit.target, id = row.pair !== undefined && hit.sure && !row.own && !row.to && !categoryId && ['income', 'expense'].includes(type) && !closed(budgetDate) && guess(row, book, type).id, what = choice.what ?? `c:${id}`; return id ? { ...base, state: 'fill', what, on: choice.on ?? what !== '' } : base; }
     const has = hit?.target.categoryId, proposed = has ?? (!row.own && ['income', 'expense', undefined].includes(hit?.target.type) ? category(row) : null), own = !hit && (row.invest ? investmentId : (tails.get(row.iban) !== accountId && tails.get(row.iban)) || row.to);

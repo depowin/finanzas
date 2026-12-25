@@ -14,6 +14,7 @@ import { toRefine, toSort, unsorted } from '../usecases/sorting.js';
 import { firstSalary } from '../usecases/first-salary.js';
 import { strays } from '../usecases/salaries.js';
 import { misplaced } from '../usecases/misplaced.js';
+import { onlineRule } from '../usecases/online.js';
 import { canSplit, likelyPairs } from '../usecases/transfers.js';
 
 const PAST = 6, FUTURE = 8;
@@ -23,7 +24,7 @@ export function screen({ provider, user, model, memory }) {
   const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
   const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
   for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
-  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null, net = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: inOrder(model.accounts, data.config), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
@@ -48,10 +49,12 @@ export function screen({ provider, user, model, memory }) {
     get likely() { return pairsFound ??= likelyPairs(model, users.map(u => u.name)); }, canSplit: t => canSplit(provider, model, t),
     /** Sueldos de final de mes que todavía cuentan para su mes, y el que falta si las cuentas empezaron con este mes. */
     get strays() { return paysFound ??= strays(model).list; }, get firstPay() { return firstPay === undefined ? firstPay = firstSalary(model) : firstPay; },
-    /** Gastos guardados en una cuenta de inversión. */
     /** Extractos del mes pasado que faltan en las cuentas de las que se suelen guardar. */
     get overdue() { return overdue(model.accounts, savedStatements(data.config), model.today); },
+    /** Gastos guardados en una cuenta de inversión. */
     get misplaced() { return astray ??= misplaced(model); },
+    /** Qué se compró por internet, y a qué categorías va cada gasto si está dividido. */
+    get net() { return net ??= onlineRule(data); }, online: t => s.net.is(t), shares: t => data.sharesOf(t),
     /** Mes para el que cuenta una fecha: «enero 2027». */
     monthOf: date => { const p = periodOf(model.calendar, date); return p ? PERIOD(p) : formatDate(date); },
     /** Lo aprendido para proponer categorías, y los movimientos guardados a los que les falta. Los que parecen dinero entre cuentas se revisan aparte. */

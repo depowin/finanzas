@@ -62,7 +62,12 @@ Mes natural, ciclo que empieza otro día (1 a 28) o fechas a mano. Los periodos 
 
 Límite mensual por categoría o subcategoría, con excepciones para un periodo concreto. Queda = límite − gastado − pendiente de esa categoría.
 
-- Hay dos niveles: categoría y subcategoría. Un movimiento apunta a una sola, la más concreta.
+- Hay dos niveles: categoría y subcategoría. Un movimiento apunta a una sola, la más concreta, salvo que se divida.
+- **Pago dividido.** Un gasto puede repartirse entre varias categorías y sigue siendo un solo movimiento, con el importe del banco. Se escribe el importe de cada parte y la categoría del movimiento se queda con lo demás, así que la suma siempre es la del banco.
+  - Cada categoría cuenta solo su parte en presupuestos, informes y previsión. En una devolución dividida, cada una descuenta la suya.
+  - Si una reserva paga solo una parte del gasto, cubre primero la categoría principal.
+  - Si el importe cambia después, cambia lo demás. Si las partes ya no caben, todo cuenta en la categoría principal hasta que se corrija.
+- **Compras por internet** es una etiqueta, no una categoría: dice dónde se compró, y la categoría dice qué. El gasto no se cuenta dos veces. Su total del mes está en Informes y al abrir «Gastos» en Inicio.
 - El límite de una categoría incluye el gasto de sus subcategorías.
 - Si una subcategoría y su categoría tienen límite, el de la subcategoría está dentro del otro: se vigila aparte, pero no se suma otra vez en los totales ni en la previsión.
 - Dos categorías con el mismo nombre en el mismo sitio no se admiten: se dice cuál es la otra y se pueden unir. Al unirlas, los movimientos, reglas, gastos fijos, límites y subcategorías pasan a la que queda, que conserva su límite si lo tenía.

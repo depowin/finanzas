@@ -23,6 +23,7 @@ import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
 import { accountsFor, FORMS, fill, hints, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
+import { addPiece, fitPieces, pieceCategory, removePiece, setPiece } from './ui/split.js';
 import { findGroup, freshSorting, groupOptions, pickedGroups } from './ui/sorting.js';
 import { assign } from './usecases/sorting.js';
 import { newId } from './data/schema.js';
@@ -37,6 +38,7 @@ import { addItem, keepCopy, pdfItem, pdfPlace, readItem, setItem, startArchive, 
 import { DriveFiles, FolderError } from './data/drive-files.js';
 import { FOLDER, savedStatements } from './domain/statements.js';
 import { readFile, useColumns } from './import/read.js';
+import { MARK } from './usecases/online.js';
 import { forgetStatement, keepStatement } from './usecases/statements.js';
 import { rememberGathered } from './usecases/gathered.js';
 import { importChanges, undoImport } from './usecases/importing.js';
@@ -146,7 +148,7 @@ const ACTIONS = {
   rule: b => openForm('rule', { kind: b.dataset.kind, rule: state.data.get(b.dataset.kind === 'income' ? 'IncomeRules' : 'RecurringExpenses', b.dataset.id) }),
   'end-rule': b => confirm('¿Dejar de repetirlo? Lo ya anotado se conserva.') && change(() => endRule(s.model, b.dataset.kind, b.dataset.id), 'Ya no se repetirá'),
   'month-moves': b => openForm('month-moves', { key: b.dataset.kind, id: b.dataset.id || null, index: pagerIndex() }),
-  'spend-moves': b => openForm('month-moves', { key: 'category', id: b.dataset.id || null, index: s.report ?? s.model.current }),
+  'spend-moves': b => openForm('month-moves', { key: b.dataset.kind || 'category', id: b.dataset.id || null, index: s.report ?? s.model.current }),
   'new-jar': () => openForm('new-jar', {}),
   budget: b => { const index = pagerIndex(), id = b.dataset.id; openForm('budget', { categoryId: id, index, amount: id ? s.model.result(index).budgets.find(x => x.categoryId === id).limit : null }); },
   'delete-budget': b => { const { index } = form.data, own = s.model.data.budgets.some(x => x.categoryId === b.dataset.id && x.periodId && x.periodId === s.model.periods[index].row?.id); return change(() => saveBudget(s.model, { categoryId: b.dataset.id, amount: null, onlyIndex: own ? index : null }), 'Presupuesto quitado'); },
@@ -158,8 +160,10 @@ const ACTIONS = {
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
   'join-category': b => { const from = form.data.category, to = b.dataset.id; return confirm(`¿Unir «${s.label(from.id)}» con «${s.label(to)}»? Sus movimientos, límites y subcategorías pasarán a «${s.label(to)}».`) && change(() => joinCategories(s.model, from.id, to), 'Categorías unidas'); },
-  'choose-category': async () => { const f = $('#form'), mine = form, id = await pickFor(FORMS[form.name].pick(s, new FormData(f), form.data), f.elements.categoryId.value); if (id === undefined || form !== mine) return; form.chosen = true; setCategory(s, f, id); fit(); },
+  'choose-category': async () => { const f = $('#form'), mine = form, id = await pickFor(FORMS[form.name].pick(s, new FormData(f), form.data), f.elements.categoryId.value); if (id === undefined || form !== mine) return; form.chosen = true; setCategory(s, f, id); settled(); fit(); },
   'pick-what': async b => { const n = +b.dataset.id, { imp } = memory, what = await pickFor(rowOptions(s, n)); if (what === undefined || memory.imp !== imp) return; const more = choose(imp, n, what); review(`[data-do=pick-what][data-id="${n}"]`); if (more) say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); },
+  'split-add': () => { addPiece(s); fit(); }, 'split-remove': b => { removePiece(b.dataset.id); settled(); fit(); }, 'split-move': b => openForm('movement', { t: s.find(b.dataset.id), divided: true }),
+  'split-pick': async b => { const mine = form, key = b.dataset.id, id = await pickFor({ kind: 'expense', title: 'Categoría de esta parte', none: '' }, pieceCategory(key).value); if (id && form === mine) { setPiece(s, key, id); settled(); fit(); } },
   'sort-pick': async b => { const key = b.dataset.id, id = await pickFor(groupOptions(s, findGroup(s, key))); if (id === undefined) return; const { picks, off } = memory.sort; if (id) { picks.set(key, id); off.delete(key); } else { picks.delete(key); off.add(key); } resort(`[data-do=sort-pick][data-id="${CSS.escape(key)}"]`); },
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
@@ -197,7 +201,7 @@ const ACTIONS = {
 async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) await receive(); }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
-function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
+function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
 /** Abre el selector de categorías. Las que se crean ahí se guardan en el momento, para poder elegirlas. */
 const pickFor = (options, value = options.value) => pickCategory(() => s, { ...options, value, create: async ({ name, kind, parentId }) => {
   const record = { id: newId(), name, kind, parentId }; if (stale) { await withSession(() => state.data.load()); stale = false; keepScroll(); } const same = sameName(s.model, record); if (same) return same.id;
@@ -214,6 +218,7 @@ function resort(focus) { const y = scrollY; render($('#main'), VIEWS.asignar(s))
 function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); });
   // Un gasto no sale de una cuenta de inversión: al cambiar de tipo cambian las cuentas que se pueden elegir.
   if (form.name === 'movement' && f.elements.accountId && k && form.kind !== k) { form.kind = k; const list = accountsFor(s, k, form.data.t?.accountId), box = f.elements.accountId, kept = list.some(([id]) => id === box.value); fill(box, list); if (!kept && list[0]?.[0]) box.value = usual(s); }
+  if (form.name === 'movement') { fitPieces(f, k); const box = f.elements.net; if (box && !form.net) box.checked = s.net.guess({ id: form.data.t?.id, description: now.get('description') ?? '', merchant: now.get('merchant') || null, notes: now.get('notes') || null }); }
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('categoryId') || '') === twins.dataset.twins;
   const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
@@ -249,6 +254,8 @@ function pointOut(e) {
   render(note, html`${explain(e)}${clash && html` ${button('Unir las dos', 'join-category', { id: e.clash }, 'link')}`}`);
   const seen = field.type === 'hidden' ? field.previousElementSibling : field, fold = field.closest('details'); if (fold) fold.open = true; (field.closest('li, label') ?? field).after(note); field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', 'trouble'); seen.focus({ preventScroll: true }); seen.scrollIntoView({ block: 'center' }); return true;
 }
+/** Quita el aviso cuando ya se ha corregido. */
+function settled() { $('.trouble')?.remove(); $('#form [aria-invalid]')?.removeAttribute('aria-invalid'); }
 async function busy(fn) {
   const box = $('#dlg').open ? $('#dlg') : $('#main'), buttons = [...box.querySelectorAll('button:not(:disabled)')], error = $('#dlg').open && $('#form-error'); buttons.forEach(b => { b.disabled = true; }); if (error) error.textContent = ''; $('.trouble')?.remove(); $('[aria-invalid]')?.removeAttribute('aria-invalid');
   try { await fn(); } catch (e) { if (error) { if (!pointOut(e)) error.textContent = explain(e); } else say(explain(e)); if (state.data) keepScroll(); } finally { buttons.forEach(b => { b.disabled = false; }); }
@@ -359,7 +366,7 @@ document.addEventListener('click', async e => {
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (form?.name === 'movement' && /^(part-)?amount/.test(e.target.name) && e.target.form?.id === 'form') { settled(); fitPieces(e.target.form, new FormData(e.target.form).get('type')); } if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
 document.addEventListener('toggle', e => { const paper = memory.arch?.items[e.target.dataset?.paper]; if (paper && e.target.isConnected) paper.open = e.target.open; const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {
@@ -391,6 +398,7 @@ document.addEventListener('change', e => {
   if (t.name === 'type' && t.value !== 'transfer' && f.elements.categoryId && s.category(f.elements.categoryId.value)?.kind !== t.value) { form.chosen = false; setCategory(s, f, null); propose(); }
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
   const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
+  if (t.name === 'net') form.net = true;
   if (form.name === 'movement' && t.name === 'period') form.fixed = t.value !== ownPeriod(s, new FormData(f));
   if (form.name === 'movement' && t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
   fit();
