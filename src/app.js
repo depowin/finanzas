@@ -29,6 +29,8 @@ import { assign } from './usecases/sorting.js';
 import { newId } from './data/schema.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
+import { monthIn, DUE_FORMS, dueTitle } from './ui/dues.js';
+import { markPaid, pinNew, removeDue, unmarkPaid } from './usecases/dues.js';
 import { settle } from './ui/swipe.js';
 import { shift } from './ui/reorder.js';
 import { onPull } from './ui/pull.js';
@@ -54,6 +56,7 @@ if (self !== top) { document.body.textContent = 'Abre la app directamente en su 
 
 const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
+Object.assign(FORMS, DUE_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
@@ -82,7 +85,7 @@ function draw(focus) {
     // Una cuenta se abre en #cuenta/<id>. Si ya no existe, se vuelve a la lista.
     const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
     const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
-    main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section)); render($('#tabs'), tabs(section, s.canEdit));
+    main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section, s)); render($('#tabs'), tabs(section, s.canEdit));
     mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience();
   }
   still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
@@ -168,10 +171,18 @@ const ACTIONS = {
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
   'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(s.model, pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong], [name=month])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm(s.firstPay?.found.length ? 'first-salary' : 'write-salary', {}), 'write-salary': () => openForm('write-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
+  // Parte del sueldo. En los botones de un mes, id lleva la persona y el primer día del mes.
+  due: b => openForm('due', { id: b.dataset.id ?? null }), 'due-month': b => { const [id, from] = b.dataset.id.split(' '); openForm('due-month', { id, from }); }, 'due-payment': b => openForm('due-payment', { tx: b.dataset.id }), 'due-review': () => openForm('due-review', {}), 'due-done': b => openForm('due-done', { id: b.dataset.id }),
+  'due-pay': b => {
+    if (!s.accounts.some(a => a.status === 'active')) return say('Añade primero una cuenta.'); const [id, from] = b.dataset.id.split(' '), { missing, period } = monthIn(s, id, from), { name, category, payments } = s.dues.list.find(x => x.id === id), last = payments.at(-1)?.t.accountId;
+    openForm('movement', { due: { id, from } }); const f = $('#form'); f.elements.amount.value = moneyInput(missing); f.elements.description.value = `${dueTitle(s)}, ${name}, ${period.name.toLowerCase()}`; form.chosen = true; setCategory(s, f, category); fit(); if ([...f.elements.accountId.options].some(o => o.value === last)) f.elements.accountId.value = last;
+  },
+  'due-paid': b => { const [id, from] = b.dataset.id.split(' '); return change(() => markPaid(s.model, id, [from]), 'Marcado como pagado'); }, 'due-unpaid': b => { const [id, from] = b.dataset.id.split(' '); return change(() => unmarkPaid(s.model, id, from), 'Marca quitada'); },
+  'due-remove': b => confirm('¿Quitar este registro? Sus pagos seguirán entre los gastos.') && change(() => removeDue(s.model, b.dataset.id), 'Registro quitado'),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
   'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
@@ -415,7 +426,8 @@ document.addEventListener('submit', e => {
     // Repetir el mismo envío reutiliza los mismos identificadores, así que nunca duplica.
     // Si el envío anterior se quedó sin respuesta, puede que llegara: antes de preparar otro distinto se relee el documento.
     const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) { await withSession(() => state.data.load()); stale = false; prepare(); }
-    const out = form.sent?.key === key ? form.sent.out : FORMS[form.name].save(s, fields, form.draft); form.sent = { key, out }; if (out.next) return openForm(...out.next);
+    const first = form.sent?.key !== key, out = first ? FORMS[form.name].save(s, fields, form.draft) : form.sent.out; form.sent = { key, out };
+    if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
     await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(out.changes), out.message, out.pour);

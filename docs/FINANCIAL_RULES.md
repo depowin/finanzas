@@ -76,6 +76,24 @@ Límite mensual por categoría o subcategoría, con excepciones para un periodo 
 
 **Cargar una lista.** Se pueden pegar categorías, con o sin importes, escritas como texto o copiadas de una hoja de cálculo. Cada bloque separado por una línea en blanco es una categoría y sus líneas, subcategorías. Antes de guardar se revisa todo: a qué categoría va cada bloque, el importe de cada línea y si es un límite, una reserva (lo que se paga una vez al año), solo una categoría o nada. Las inversiones se proponen fuera porque no son un gasto. Los bloques de ingresos solo crean categorías: su importe necesita día de cobro y va en los ingresos fijos. El límite de cada categoría es la suma de los límites de dentro, también los que ya había; si el total escrito era mayor, se añade la diferencia. Repetir la misma lista no duplica nada, y un importe que ya está en la app se conserva salvo que se elija el de la lista.
 
+## Parte del sueldo
+
+Para un pago que es un porcentaje de lo que gana cada persona, como una cuota o un donativo. Cada persona lleva su registro: porcentaje, qué categorías de ingresos cuentan, en qué categoría están sus pagos y desde qué mes. El código está en `domain/dues.js`. Es solo un control: no cambia «Disponible hoy» ni ninguna otra cifra.
+
+**Le toca = porcentaje × ingresos contabilizados de sus categorías en ese mes.** Vale lo que entró en la cuenta, y el mes es el de la fecha presupuestaria: un sueldo de final de mes es del siguiente. Un ingreso solo puede contar para una persona. Si un sueldo está solo en la categoría principal y no se sabe de quién es, se avisa y no cuenta.
+
+**Los pagos se leen de los movimientos,** sin marcarlos aparte. Son los gastos de la categoría de pagos desde el primer sueldo que cuenta. Cada uno se reparte así, por este orden:
+
+1. Lo que la persona haya dicho: de quién es, de qué mes, o que no cuenta.
+2. El mes cuyo importe coincide. Menos de 1 € de diferencia es un redondeo y el mes queda pagado.
+3. Los meses que faltan, del más antiguo al más reciente. Lo que sobra queda adelantado para el siguiente.
+
+- Si varias personas usan la misma categoría de pagos, decide el importe y después el nombre de la persona en el texto. Si sigue la duda, el pago no cuenta hasta que se diga de quién es.
+- Un gasto sin categoría, o solo con la principal, se propone si coincide con lo que falta de un mes o si es de quien ya ha cobrado otros pagos. Al aceptarlo recibe la categoría, salvo en un mes cerrado, que no se toca.
+- «Marcar como pagado» no crea ningún movimiento. Si después aparece un pago de ese importe, ocupa el lugar de la marca y no se cuenta dos veces.
+- De un pago dividido entre varias categorías cuenta solo la parte de la categoría de pagos. Si dos personas usan categorías distintas, cada una se queda con la suya.
+- Una devolución del banco anula su pago.
+
 ## Cierres
 
 - Se cierran en orden y solo cuando el periodo ha terminado.

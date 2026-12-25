@@ -28,6 +28,6 @@ App web privada para saber cuánto podéis gastar sin tocar el ahorro. HTML, CSS
 
 ## Estado
 
-Hecho: acceso, documento familiar, historial, cuentas, movimientos, ingresos y gastos fijos, periodos, presupuestos, reservas, disponible, previsión, cierres, importación de extractos (CSV, Excel y PDF), archivo de los PDF en Drive, lectura de recibos, recibos llegados con «Compartir» y gastos dictados. Pendiente antes de usar datos reales: decidir la dirección propia de la app y probarla con dos cuentas de Google.
+Hecho: acceso, documento familiar, historial, cuentas, movimientos, ingresos y gastos fijos, periodos, presupuestos, reservas, disponible, previsión, cierres, importación de extractos (CSV, Excel y PDF), archivo de los PDF en Drive, lectura de recibos, recibos llegados con «Compartir», gastos dictados y control de lo que se paga como parte del sueldo. Pendiente antes de usar datos reales: decidir la dirección propia de la app y probarla con dos cuentas de Google.
 
 Tipografía Fredoka, con licencia SIL OFL 1.1 (`assets/fredoka-LICENSE.txt`).

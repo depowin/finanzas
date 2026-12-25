@@ -194,3 +194,6 @@ textarea{width:100%;font:inherit;color:inherit;background:var(--field);border:2p
 /* Sueldos de final de mes */
 .boxes{border:0;padding:0;margin:0;min-width:0}.boxes legend{font-weight:600;padding:0}.effect{background:var(--soft);border-radius:14px;padding:12px 16px;font-weight:600}
 @media(min-width:720px){dialog .rows>.imp{grid-template-columns:1fr auto}dialog .rows>.imp>.num{grid-column:2}dialog .rows>.imp select{grid-column:1/-1;grid-row:auto}}
+
+/* Parte del sueldo */
+#dlg-t~h3{margin-top:22px}#dlg-t~.below+.dim{margin-top:12px}.check:has(:disabled){color:var(--dim)}.rows+p>.btn{margin-top:8px}

@@ -30,17 +30,17 @@ import { markOnline } from '../usecases/online.js';
 import { modelAfter } from '../usecases/starting.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
-const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
+export const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
 const named = list => [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')).map(x => [x.id, x.name]);
 /** Las cuentas ya vienen en el orden que ha elegido la familia. */
 const listed = list => list.map(a => [a.id, a.name]);
-const field = (label, name, attrs) => html`<label>${label}<input name="${name}" ${attrs}></label>`;
-const select = (label, name, list, value) => html`<label>${label}<select name="${name}">${options(list, value)}</select></label>`;
+export const field = (label, name, attrs) => html`<label>${label}<input name="${name}" ${attrs}></label>`;
+export const select = (label, name, list, value) => html`<label>${label}<select name="${name}">${options(list, value)}</select></label>`;
 const amountField = (label, name, cents, required = true) => field(label, name, html`inputmode="text" autocomplete="off" placeholder="0,00" ${required ? 'required' : ''} value="${cents === null || cents === undefined ? '' : moneyInput(cents)}"`);
-const check = (name, label, on, attrs = '') => html`<label class="check" ${attrs}><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
-const form = (title, body, save = 'Guardar', extra = '') => html`<h2 id="dlg-t">${title}</h2><form id="form">${body}<p class="neg" role="alert" id="form-error"></p><div class="acts"><button class="btn main">${save}</button><button type="button" class="btn" data-do="close">Cancelar</button>${extra}</div></form>`;
+export const check = (name, label, on, attrs = '', own = '') => html`<label class="check" ${attrs}><input type="checkbox" name="${name}" ${own} ${on ? 'checked' : ''}> ${label}</label>`;
+export const form = (title, body, save = 'Guardar', extra = '') => html`<h2 id="dlg-t">${title}</h2><form id="form">${body}<p class="neg" role="alert" id="form-error"></p><div class="acts"><button class="btn main">${save}</button><button type="button" class="btn" data-do="close">Cancelar</button>${extra}</div></form>`;
 const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); if (!t && empty !== undefined) return empty; const c = parseMoney(t); if (c === null) throw new AppError('Escribe el importe como 1234,56.', { at: name }); return c; };
-const text = (f, name) => String(f.get(name) ?? '').trim();
+export const text = (f, name) => String(f.get(name) ?? '').trim();
 const chosen = f => { const id = f.get('categoryId'); if (!id) throw new AppError('Elige una categoría.', { at: 'categoryId' }); return id; };
 const active = s => s.accounts.filter(a => a.status === 'active');
 /** Cuenta propuesta: la última usada o la primera bancaria, nunca una de inversión si hay otra. */
@@ -353,6 +353,7 @@ const balancesAfter = (s, changes) => { const then = modelAfter(s.model, changes
 /** Textos que dependen de lo que se va eligiendo en algunos formularios: { id del elemento: texto }. */
 export function hints(s, name, now, draft) {
   const { salaries, periods, current } = s.model, p = periods[current];
+  if (FORMS[name].hints) return FORMS[name].hints(s, now, draft);
   if (name === 'misplaced' && now.has('accountId')) { const ids = now.getAll('wrong'); if (!ids.length || !now.get('accountId')) return { 'move-effect': ids.length ? 'Elige la cuenta y verás cómo quedan los saldos.' : 'Ninguno marcado.' }; try { return { 'move-effect': balancesAfter(s, moveExpenses(s.model, ids, now.get('accountId'))) }; } catch (e) { return { 'move-effect': e.message }; } }
   if (name === 'rule') { const date = now.get('next'), to = date && salaries.dateFor({ type: 'income', categoryId: now.get('categoryId') || null, description: text(now, 'name') }, date); return { 'rule-hint': to && to !== date ? `Entra a final de mes, así que cuenta para ${PERIOD(periodOf(s.model.calendar, to))}. Igual con los siguientes.` : '' }; }
   if (name === 'salaries') { const days = Number(now.get('days')); return { 'salary-hint': !now.has('on') ? 'Ahora cada sueldo contará para el mes en que entra.' : days >= 1 && days <= 20 ? `En ${p.name.toLowerCase()}, los que entren desde el ${formatDate(addDays(p.to, 1 - days))}. Si uno llega ya en el mes nuevo, cuenta para ese mismo mes.` : '' }; }
