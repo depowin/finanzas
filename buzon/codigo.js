@@ -1,7 +1,7 @@
 // Buzón de Remanso. Guarda lo que se anota desde los móviles hasta que alguien abre la app, que lo pasa a las cuentas y lo borra de aquí.
 // Se pega en un proyecto propio de Google Apps Script. No tiene acceso a vuestro documento, a Drive ni al correo.
 // La clave de abajo es solo vuestra: no enseñes ni compartas este código.
-const CLAVE = '__CLAVE__', VERSION = 1, LLENO = 600, TURNO = 90000;
+const CLAVE = '__CLAVE__', VERSION = 2, LLENO = 600, TURNO = 90000;
 
 const cajon = PropertiesService.getScriptProperties();
 const leer = nombre => { const t = cajon.getProperty(nombre); return t ? JSON.parse(t) : null; };
@@ -58,8 +58,8 @@ function anotar(notas, quien) {
 /** Guarda solo los datos conocidos. Repetir un envío no duplica: vale la corrección más nueva de cada nota. */
 function dejar(n, quien) {
   if (!/^[a-z0-9]{15}$/.test(n.id) || !Number.isSafeInteger(n.n)) return false; const antes = leer(`nota:${n.id}`); if (antes && antes.n >= n.n) return false;
-  const dia = t => /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null;
-  guardar(`nota:${n.id}`, { n: n.n, at: corto(n.at, 30), day: dia(n.day), date: dia(n.date), text: corto(n.text, 300), kind: n.kind === 'income' ? 'income' : 'expense', amount: Number.isSafeInteger(n.amount) ? n.amount : null, description: corto(n.description, 120), merchant: corto(n.merchant, 120), refund: n.refund === true, cash: n.cash === true, edited: n.edited === true, void: n.void === true, by: quien }); return true;
+  const dicho = t => typeof t === 'string' ? corto(t, 80) : undefined, dia = t => /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null;
+  guardar(`nota:${n.id}`, { n: n.n, at: corto(n.at, 30), day: dia(n.day), date: dia(n.date), text: corto(n.text, 300), kind: n.kind === 'income' ? 'income' : 'expense', amount: Number.isSafeInteger(n.amount) ? n.amount : null, description: corto(n.description, 120), merchant: corto(n.merchant, 120), refund: n.refund === true, cash: n.cash === true, account: dicho(n.account), category: dicho(n.category), edited: n.edited === true, void: n.void === true, by: quien }); return true;
 }
 
 // TELEGRAM
@@ -85,18 +85,18 @@ function alLlegar(secreto, aviso) {
   const chat = m.chat.id, decir = (text, id) => pedir('sendMessage', { chat_id: chat, text, ...(id ? { reply_markup: { inline_keyboard: [[{ text: 'Deshacer', callback_data: `deshacer:${id}` }]] } } : {}) }), inicio = /^\/start(?: ([a-z0-9]+))?$/.exec(m.text || '');
   if (inicio) {
     const codigo = inicio[1] && leer(`codigo:${inicio[1]}`); if (codigo && codigo.until > Date.now()) { guardar(`chat:${chat}`, { name: codigo.name, at: Date.now() }); quitar(`codigo:${inicio[1]}`); }
-    return decir(leer(`chat:${chat}`) ? 'Listo. Escríbeme cuánto y en qué, por ejemplo «12,50 panadería». También puedes dictarlo con el micrófono del teclado. Si te equivocas, edita tu mensaje.' : 'Este bot es privado. Vincúlalo desde Remanso, en Configuración.');
+    return decir(leer(`chat:${chat}`) ? 'Listo. Escríbeme cuánto y en qué, por ejemplo «12,50 panadería». Si quieres, añade «categoría ocio» o «cuenta común»; si no, la categoría se decide sola. También puedes dictarlo con el micrófono del teclado. Si te equivocas, edita tu mensaje.' : 'Este bot es privado. Vincúlalo desde Remanso, en Configuración.');
   }
   // A quien no está vinculado no se le contesta.
   const quien = leer(`chat:${chat}`); if (!quien) return;
   if (!m.text) return decir(m.voice ? 'Todavía no entiendo las notas de voz. Usa el micrófono del teclado, que escribe lo que dices.' : 'Solo entiendo texto. Los recibos se mandan a Remanso con «Compartir».');
   const cambio = Boolean(aviso.edited_message), dia = diaDe(m.date), leido = understand(m.text, dia), pregunta = leer(`espera:${chat}`), seguir = !cambio && pregunta && leido.amount && !leido.description && Date.now() - pregunta.at < 3600000;
-  const nota = seguir ? { ...pregunta.nota, amount: leido.amount, edited: true } : { ...leido, id: huella(`${chat}:${m.message_id}`), n: cambio ? 1 + Math.max(1, m.edit_date - m.date) : 1, at: new Date(m.date * 1000).toISOString(), day: dia, date: leido.date || dia, text: m.text.slice(0, 300) };
+  const nota = seguir ? { ...pregunta.nota, amount: leido.amount, category: leido.category || pregunta.nota.category, ...(leido.account || leido.cash ? { account: leido.account, cash: leido.cash } : {}), edited: true } : { ...leido, id: huella(`${chat}:${m.message_id}`), n: cambio ? 1 + Math.max(1, m.edit_date - m.date) : 1, at: new Date(m.date * 1000).toISOString(), day: dia, date: leido.date || dia, text: m.text.slice(0, 300) };
   if (!nota.amount) { guardar(`espera:${chat}`, { nota, at: Date.now() }); return decir(leido.many ? 'Hay varios importes. ¿Cuál es el total? Responde solo con la cifra.' : '¿Cuánto ha sido? Responde solo con la cifra.'); }
   quitar(`espera:${chat}`); if (cajon.getKeys().length > LLENO) return decir('El buzón está lleno. Abre Remanso para pasar lo que hay a las cuentas.');
   if (!dejar(nota, quien.name)) return decir('Eso ya estaba deshecho. Mándalo otra vez en un mensaje nuevo.');
-  const que = nota.description ? `, ${nota.description}${nota.merchant && nota.merchant !== nota.description ? ` en ${nota.merchant}` : ''}` : '', cuando = nota.date === dia ? 'hoy' : `el ${nota.date.split('-').reverse().join('.')}`;
-  decir(`${cambio ? 'Corregido' : 'Apuntado'}: ${nota.kind === 'income' ? 'ingreso de ' : nota.refund ? 'devolución de ' : ''}${euros(nota.amount)}${que}, ${cuando}.${que ? '' : ' Si quieres, edita tu mensaje y añade en qué.'}`, nota.id);
+  const que = nota.description ? `, ${nota.description}${nota.merchant && nota.merchant !== nota.description ? ` en ${nota.merchant}` : ''}` : '', cuando = nota.date === dia ? 'hoy' : `el ${nota.date.split('-').reverse().join('.')}`, mas = [nota.category && ` Categoría: ${nota.category}.`, nota.cash ? ' En efectivo.' : nota.account && ` Cuenta: ${nota.account}.`].filter(Boolean).join('');
+  decir(`${cambio ? 'Corregido' : 'Apuntado'}: ${nota.kind === 'income' ? 'ingreso de ' : nota.refund ? 'devolución de ' : ''}${euros(nota.amount)}${que}, ${cuando}.${mas}${que ? '' : ' Si quieres, edita tu mensaje y añade en qué.'}`, nota.id);
 }
 function deshacer(toque) {
   const [, id] = /^deshacer:([a-z0-9]{15})$/.exec(toque.data || '') || [], chat = toque.message && toque.message.chat.id; if (!id || !leer(`chat:${chat}`)) return;

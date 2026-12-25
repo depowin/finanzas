@@ -5,6 +5,8 @@ import { AppError, NetworkError } from '../data/errors.js';
 
 /** Clave de la tabla Config: { key, url }. Quien puede leer el documento puede usar el buzón; url falta hasta terminar de crearlo. */
 export const MAILBOX = 'buzon';
+/** VERSION de buzon/codigo.js. Con uno anterior todo se registra igual, pero el bot no enseña la categoría ni la cuenta. */
+export const LATEST = 2;
 export function savedMailbox(config) { try { const b = JSON.parse(config[MAILBOX] ?? 'null'); return b?.key ? b : null; } catch { return null; } }
 export function saveMailbox({ data }, value) {
   const old = data.configRows.find(r => r.key === MAILBOX); if (!value) return old ? [{ table: 'Config', op: 'delete', record: { id: old.id, version: old.version } }] : [];

@@ -76,6 +76,20 @@ test('lo corregido a mano en la pantalla manda sobre lo dicho', async () => {
   assert.deepEqual(plainly(best(['dos en panadería', '12 euros en la panadería'], TODAY)).amount, 200); assert.equal(best(['panadería', '12 euros panadería'], TODAY).amount, 1200);
 });
 
+test('la categoría y la cuenta dichas al anotar valen al registrar, y si no se dicen se deciden solas', async () => {
+  const f = await family(), cats = f.p.list('Categories'), id = n => cats.find(c => c.name === n).id, sub = await f.p.save('Categories', { name: 'Cine', kind: 'expense', parentId: id('Ocio') }), a = note('12 euros en la panadería categoría transporte en efectivo'), b = note('9 euros en el cine categoría ocio'), c = note('8 euros categoría salud'), d = note('12 euros en la tienda de coque'), e = note('5 euros de pan categoría mascotas'), x = note('6 euros de pan con la cuenta del Banco Lejano');
+  assert.deepEqual([a.category, a.cash, a.account, x.account], ['Transporte', true, '', 'Banco Lejano']); const r = await f.run([a, b, c, d, e, x]), got = n => { const t = f.get(n.id); return [t.description, t.categoryId, t.accountId]; };
+  assert.deepEqual([got(a), got(b), got(c), got(d), got(e)], [['Panadería', id('Transporte'), f.cash.id], ['Cine', sub.id, f.bank.id], ['Salud', id('Salud'), f.bank.id], ['Tienda de Koke', f.food.id, f.bank.id], ['Pan', null, f.bank.id]], 'dentro de la categoría dicha se afina la subcategoría');
+  assert.equal(r.added.find(t => t.id === e.id).unknown.category, 'Mascotas'); assert.equal(f.get(x.id), null, 'en otra cuenta descuadraría los saldos'); assert.match(r.stuck[0].why, /«Banco Lejano»/); assert.equal(r.stuck[0].draft.description, 'Pan');
+  await f.run([{ ...d, n: 2, edited: true, category: 'ocio', account: '', cash: true }]); assert.deepEqual(got(d), ['Tienda de coque', id('Ocio'), f.cash.id], 'corregir solo la categoría o la cuenta también cuenta');
+  const old = { ...note('7 euros de pan categoría salud'), edited: true, amount: 750 }; delete old.category; delete old.account; await f.run([old]); assert.deepEqual([f.get(old.id).amount, f.get(old.id).categoryId], [-750, id('Salud')], 'un buzón anterior no guarda los nombres');
+});
+test('bot de Telegram: dice la categoría y la cuenta que ha entendido', async () => {
+  const box = await mailbox(); box.master('bot', { token: TOKEN, url: URL_, secret: 'q'.repeat(40) }); box.master('code', { code: 'c'.repeat(24), name: 'Persona B' }); const chat = chatOf(box); chat.say(`/start ${'c'.repeat(24)}`);
+  assert.equal(chat.say('12,50 panadería, categoría ocio, con la cuenta común').said[0].text, 'Apuntado: 12,50 €, Panadería, hoy. Categoría: Ocio. Cuenta: Común.'); assert.match(chat.say('gasolina categoría transporte').said[0].text, /Cuánto/); assert.equal(chat.say('45 en efectivo').said[0].text, 'Apuntado: 45,00 €, Gasolina, hoy. Categoría: Transporte. En efectivo.');
+  assert.deepEqual(box.master('take', { who: 'a' }).notes.map(n => [n.category, n.account, n.cash]), [['Ocio', 'Común', false], ['Transporte', '', true]]); assert.equal(box.master('hello').version, Number(/LATEST = (\d+)/.exec(await read('src/note/mailbox.js'))[1]));
+});
+
 /** Caja del navegador. */
 class Caches { constructor() { this.all = new Map(); } async has(n) { return this.all.has(n); } async open(n) { const m = this.all.get(n) ?? new Map(); this.all.set(n, m); return { put: async (k, r) => { m.set(String(k), await r.text()); }, match: async k => m.has(k.url ?? k) ? new Response(m.get(k.url ?? k)) : undefined, delete: async k => m.delete(k.url ?? k), keys: async () => [...m.keys()].map(url => ({ url })) }; } }
 test('lo anotado espera en el dispositivo hasta que llega al buzón', async () => {

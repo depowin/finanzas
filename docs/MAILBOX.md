@@ -25,6 +25,7 @@ Se crea en Configuración, «Anotar sin entrar», con los pasos a la vista: copi
 - La app prepara el código con una clave aleatoria, distinta en cada familia. En el repositorio solo está `__CLAVE__`.
 - La copia sin Telegram no usa ningún servicio que exija permiso de Google. La copia con Telegram pide permiso para conectarse a un servicio externo.
 - Al cambiar el código hay que crear una versión nueva en «Gestionar implementaciones». Así la dirección no cambia.
+- Un buzón con un código anterior sigue funcionando. Configuración avisa cuando hay uno más nuevo.
 
 ## Bot de Telegram
 
@@ -38,7 +39,9 @@ Se crea con BotFather y su token se pega en Configuración. Cada persona vincula
 
 - El identificador de la nota es el del movimiento, así que enviarla o recogerla dos veces no la duplica. Cada corrección lleva un número mayor y vale la última.
 - Al recogerla se vuelve a leer la frase conociendo las cuentas y los comercios. Si saldría otro importe, o si la persona la corrigió a mano, vale lo que vio al anotar.
-- Sin una cuenta en la frase se usa la misma que propone el formulario. «En efectivo» usa la cuenta de efectivo, si hay una sola.
+- La categoría y la cuenta se pueden decir al anotar. «Anotar» y el bot no conocen los nombres de la familia, así que enseñan lo que han oído y la app lo busca al registrar.
+- Sin categoría en la frase, se decide sola como siempre. Si la dicha no existe, el movimiento queda sin categoría y la app avisa.
+- Sin una cuenta en la frase se usa la misma que propone el formulario. «En efectivo» usa la cuenta de efectivo, si hay una sola. Si la dicha no existe, la nota queda por revisar, porque en otra cuenta descuadraría los saldos.
 - Si el movimiento ya se cambió o se borró en la app, vale lo de la app.
 - Si el mes está cerrado, cuenta para el siguiente abierto.
 - Lo que no se puede guardar solo queda en «Nota por revisar» y se completa en el formulario.

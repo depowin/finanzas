@@ -57,5 +57,14 @@ export function guess(row, { categories, tree, kinds, keys, firsts, rules, names
   // Con varias posibles en una misma categoría, al menos se acierta la categoría.
   return done(one ?? learned ?? above ?? hint, [...ids, ...(seen ?? [])].filter(ok).slice(0, 5));
 }
+/** Las categorías como las necesita readSpoken(). */
+export const sayable = ({ categories, tree }) => categories.map(({ id, kind, name }) => ({ id, kind, name, under: categories.find(c => c.id === tree.parent(id))?.name ?? null }));
+/**
+ * Categoría que vale cuando se ha dicho una: said, { categoryId, category }. Si solo se dijo la principal y lo propuesto está dentro de ella, vale la subcategoría propuesta.
+ * Lo mismo si el nombre dicho está en varias y lo propuesto es una de ellas. null si no se encuentra lo dicho.
+ */
+export function chosenBy({ categoryId, category }, proposed, { categories, tree }) {
+  if (categoryId) return proposed && tree.root(proposed) === categoryId ? proposed : categoryId; const name = categories.find(c => c.id === proposed)?.name; return name && plain(name) === plain(category) ? proposed : null;
+}
 /** Solo la categoría propuesta, o null si no hay motivos para proponer ninguna. */
 export const suggest = (row, book) => guess(row, book).id;

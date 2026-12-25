@@ -20,14 +20,15 @@ const act = (name, label, cls = 'btn') => html`<button type="button" class="${cl
 const mic = label => canListen && html`<button type="button" class="mic" data-note="hear" aria-pressed="${now.step === 'hear'}">${icon('voz')}<span>${label}</span></button>`;
 
 const STEPS = {
-  idle: () => html`<h1 tabindex="-1">Anotar</h1><p role="status">${now.say || (canListen ? 'Toca y dilo. Por ejemplo: «doce con cincuenta en la panadería».' : 'Escríbelo. Por ejemplo: 12,50 panadería.')}</p>${mic('Hablar')}
+  idle: () => html`<h1 tabindex="-1">Anotar</h1><p role="status">${now.say || (canListen ? 'Toca y dilo. Por ejemplo: «doce con cincuenta en la panadería».' : 'Escríbelo. Por ejemplo: 12,50 panadería.')}</p>${mic('Hablar')}<p class="dim">Si quieres, di también «categoría ocio» o «con la cuenta común». Si no, la categoría se decide sola.</p>
     <form data-note="write"><label>${canListen ? 'O escríbelo' : 'Qué has gastado'}<input name="text" maxlength="200" autocomplete="off" enterkeyhint="done" placeholder="12,50 panadería" value="${now.text ?? ''}"></label><button class="btn main">Anotar</button></form>`,
-  hear: () => html`<h1 tabindex="-1">Te escucho</h1><p role="status" class="heard">${now.live ? `«${now.live}»` : 'Di cuánto y en qué.'}</p>${mic('Parar')}<p class="dim">El navegador envía el audio a su servicio de voz para escribirlo.</p>`,
+  hear: () => html`<h1 tabindex="-1">Te escucho</h1><p role="status" class="heard">${now.live ? `«${now.live}»` : 'Di cuánto y en qué. Si quieres, también la categoría y la cuenta.'}</p>${mic('Parar')}<p class="dim">El navegador envía el audio a su servicio de voz para escribirlo.</p>`,
   ask: ({ note } = now) => html`<h1 tabindex="-1">${now.ask}</h1>${note.text && html`<p class="heard">«${note.text}»</p>`}<form data-note="fix">
     <div class="seg two" role="group" aria-label="Tipo">${Object.entries(NAMES).map(([k, t]) => html`<label><input type="radio" name="kind" value="${k}" ${k === note.kind ? 'checked' : ''}>${t}</label>`)}</div>
     <div class="pair"><label>Importe (€)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" required value="${note.amount ? moneyInput(note.amount) : ''}"></label><label>Fecha<input name="date" type="date" required value="${note.date}"></label></div>
-    <label>En qué<input name="description" maxlength="120" autocomplete="off" value="${note.description}"></label><p class="neg" role="alert">${now.error}</p><div class="acts"><button class="btn main">Guardar</button>${act('cancel', 'Cancelar')}</div></form>`,
-  done: ({ note } = now) => html`<h1 tabindex="-1">Apuntado</h1><div class="slip"><p class="num">${note.kind === 'income' ? '+' : ''}${formatMoney(note.amount)}</p><p><b>${note.description || NAMES[note.kind]}</b>${note.merchant && note.merchant !== note.description ? `, en ${note.merchant}` : ''}</p><p>${[note.refund && 'Devolución', note.cash && 'En efectivo', when(note.date)].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())}</p></div>
+    <label>En qué<input name="description" maxlength="120" autocomplete="off" value="${note.description}"></label>
+    <div class="pair"><label>Categoría<input name="category" maxlength="80" autocomplete="off" placeholder="Se decide sola" value="${note.category}"></label><label>Cuenta<input name="account" maxlength="80" autocomplete="off" placeholder="La de siempre" value="${note.cash ? 'Efectivo' : note.account}"></label></div><p class="neg" role="alert">${now.error}</p><div class="acts"><button class="btn main">Guardar</button>${act('cancel', 'Cancelar')}</div></form>`,
+  done: ({ note } = now) => html`<h1 tabindex="-1">Apuntado</h1><div class="slip"><p class="num">${note.kind === 'income' ? '+' : ''}${formatMoney(note.amount)}</p><p><b>${note.description || NAMES[note.kind]}</b>${note.merchant && note.merchant !== note.description ? `, en ${note.merchant}` : ''}</p><p>${[note.refund && 'Devolución', note.cash && 'En efectivo', when(note.date)].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())}</p>${(note.category || note.account) && html`<p>${[note.category && `Categoría: ${note.category}`, note.account && `Cuenta: ${note.account}`].filter(Boolean).join('. ')}</p>`}</div>
     <p role="status" class="dim">${WHERE[now.where]}</p>${mic('Anotar otro')}<div class="acts">${!canListen && act('again', 'Anotar otro', 'btn main')}${act('edit', 'Corregir')}${act('undo', 'Deshacer')}</div>`
 };
 function draw(focus = true) {
@@ -68,9 +69,9 @@ const ACTS = {
 const FORMS = {
   write(f) { const text = f.get('text').trim(); if (text) take([text]); },
   fix(f) {
-    const amount = parseMoney(f.get('amount')), date = f.get('date'), { note } = now, fail = t => { now.error = t; Object.assign(now, { note: { ...note, kind: f.get('kind'), date: isDate(date) ? date : note.date, description: f.get('description').trim(), amount: amount > 0 ? amount : null } }); draw(); };
+    const amount = parseMoney(f.get('amount')), date = f.get('date'), { note } = now, account = f.get('account').trim(), cash = /^(en )?efectivo$/i.test(account), named = { category: f.get('category').trim(), account: cash ? '' : account, cash }, fail = t => { now.error = t; Object.assign(now, { note: { ...note, ...named, kind: f.get('kind'), date: isDate(date) ? date : note.date, description: f.get('description').trim(), amount: amount > 0 ? amount : null } }); draw(); };
     if (!(amount > 0)) return fail('Escribe el importe como 12,50.'); if (!isDate(date)) return fail('Elige la fecha.');
-    const description = f.get('description').trim(), kind = f.get('kind'); return keep({ ...note, amount, date, kind, description, merchant: description === note.description ? note.merchant : '', refund: note.refund && kind === 'expense', edited: true });
+    const description = f.get('description').trim(), kind = f.get('kind'); return keep({ ...note, ...named, amount, date, kind, description, merchant: description === note.description ? note.merchant : '', refund: note.refund && kind === 'expense', edited: true });
   }
 };
 let leaving = () => {};

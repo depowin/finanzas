@@ -129,8 +129,9 @@ Un cambio en `share_target` del manifiesto no llega enseguida a las apps ya inst
 - **Fecha:** hoy, ayer, anteayer, hace tres días, el lunes, el día 3, el 3 de marzo. Sin año ni mes, la más reciente. Si no se dice, se queda la que hubiera.
 - **Qué y dónde:** «gasolina en Aral». Los comercios habituales y los que ya usa la familia se reconocen por cómo suenan.
 - **Ingreso o devolución:** «he cobrado…», «me han pagado…», «me han devuelto…».
-- **Cuenta:** «con la tarjeta de…» seguido del nombre de una cuenta, o «en efectivo» si solo hay una de efectivo.
+- **Cuenta:** «con la cuenta…», «desde la cuenta…» o «con la tarjeta de…», o «en efectivo» si solo hay una de efectivo. Basta con la parte del nombre que la distingue de las demás, y no hace falta que se oiga perfecto (`src/import/said.js`).
+- **Categoría o subcategoría:** «categoría…» o «apúntalo en…». Si una subcategoría se repite, hay que decir también la categoría: «categoría reparaciones de coche».
 
-La categoría se propone igual que al escribir. Una segunda frase corrige solo lo que diga. El botón no aparece si el navegador no reconoce la voz.
+Si no se dice la categoría, se propone igual que al escribir. Si se dice solo la principal y la app reconoce una subcategoría dentro de ella, propone la subcategoría. Lo que se dice y no se encuentra se avisa y se deja sin elegir. Una segunda frase corrige solo lo que diga. El botón no aparece si el navegador no reconoce la voz.
 
 Las mismas reglas sirven para [anotar sin entrar](MAILBOX.md), con el icono «Anotar» o por Telegram.

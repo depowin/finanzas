@@ -44,7 +44,7 @@ import { MARK } from './usecases/online.js';
 import { forgetStatement, keepStatement } from './usecases/statements.js';
 import { rememberGathered } from './usecases/gathered.js';
 import { importChanges, undoImport } from './usecases/importing.js';
-import { guess } from './import/classify.js';
+import { chosenBy, guess, sayable } from './import/classify.js';
 import { scanReceipt } from './ui/scan.js';
 import { listen } from './ui/voice.js';
 import { discard, take, waiting } from './ui/inbox.js';
@@ -326,7 +326,7 @@ async function collect() {
     await data.load(); if (state.data !== data) return; state.loadedAt = Date.now(); const { model, book, accounts } = screen({ provider: data, user: state.user, model: buildModel(readData(data), today()), memory });
     const r = registerNotes(model, notes, { rowOf: id => data.state.Transactions.current.get(id), account: usual({ accounts, lastAccount: null }), book, me: state.user.name }); if (r.changes.length) await data.commit(r.changes);
     await box.drop(r.done); if (there.length) await ask(mail, 'drop', { notes: r.done.map(({ id, n }) => ({ id, n })) }).catch(() => { /* la próxima vez se verá que ya están */ });
-    if (memory !== mine) return; mine.stuck = r.stuck; if (there.length) mine.mail = null; if (!$('dialog[open]')) keepScroll(); if (r.added.length) say(`${r.added.length === 1 ? `Anotado: ${r.added[0].description}, ${formatMoney(r.added[0].amount)}` : `${r.added.length} notas pasadas a las cuentas`}. Disponible hoy: ${formatMoney(s.model.result(s.model.current).available)}`);
+    if (memory !== mine) return; mine.stuck = r.stuck; if (there.length) mine.mail = null; if (!$('dialog[open]')) keepScroll(); const lost = r.added.length === 1 && r.added[0].unknown.category; if (r.added.length) say(`${r.added.length === 1 ? `Anotado: ${r.added[0].description}, ${formatMoney(r.added[0].amount)}${lost ? `, sin categoría: no hay ninguna «${lost}»` : ''}` : `${r.added.length} notas pasadas a las cuentas`}. Disponible hoy: ${formatMoney(s.model.result(s.model.current).available)}`);
   } catch { /* lo anotado sigue esperando; se repite al actualizar o al volver a la app */ } finally { gathering = false; }
 }
 async function linkPhone(mail) { const id = newId(), own = secret(); await ask(mail, 'phone', { id, secret: own, name: state.user.name }); await box.setKey({ url: mail.url, key: `${id}.${own}`, id }); }
@@ -339,19 +339,23 @@ const failed = e => ({ known: true, error: explain(e), at: Date.now() });
 /** Cambia algo del buzón y vuelve a mirar cómo queda. */
 const mailAct = (fn, message) => busy(async () => { await fn(savedMailbox(s.config)); if (message) say(message); await askMailbox(true); });
 /** Una nota que no se ha podido guardar sola se abre en el formulario, con lo que se entendió. */
-function openNoteForm({ note, why }) {
-  openForm('movement', { note, why }); const f = $('#form'); fillIn(f, { kind: note.kind, amount: note.amount, date: note.date ?? note.day, description: note.description, merchant: note.merchant });
+function openNoteForm({ note, why, draft }) {
+  openForm('movement', { note, why }); const f = $('#form'); fillIn(f, { kind: note.kind, amount: note.amount, date: note.date ?? note.day, description: draft?.description ?? note.description, merchant: draft?.merchant ?? note.merchant }); if (draft?.categoryId) { form.chosen = true; setCategory(s, f, draft.categoryId); } if (draft && !draft.unknown.account && draft.accountId) f.elements.accountId.value = draft.accountId;
   if (note.refund) f.elements.refund.checked = true; if (note.text) f.elements.notes.value = `Anotado: «${note.text}»`; fit();
 }
 
 /** Escucha una frase y rellena el formulario abierto. Pulsar otra vez deja de escuchar. */
 async function dictate(b) {
   if (voice) return voice.stop(); const mine = form, open = () => form === mine && $('#dlg').open, label = on => { if (!b.isConnected) return; b.setAttribute('aria-pressed', on); $('span', b).textContent = on ? 'Parar' : 'Dictar'; }, tell = t => { if (open()) render($('#scan-state'), t); };
-  const now = voice = listen(t => tell(`«${t}»`)); label(true); tell(html`Te escucho. Por ejemplo: «doce con cincuenta en la panadería ayer».<small class="dim">El navegador envía el audio a su servicio de voz para escribirlo.</small>`);
+  const now = voice = listen(t => tell(`«${t}»`)); label(true); tell(html`Te escucho. Por ejemplo: «doce con cincuenta en el cine ayer, categoría ocio, con la cuenta común». La categoría y la cuenta son opcionales.<small class="dim">El navegador envía el audio a su servicio de voz para escribirlo.</small>`);
   let heard; try { heard = await now.done; } catch (e) { return tell(explain(e)); } finally { if (voice === now) voice = null; label(false); } if (!heard || !open()) return;
-  const names = s.model.data.transactions.slice(-1500).map(t => t.merchant || t.description).filter(t => !/\d/.test(t) && t.split(' ').length < 4), accounts = s.accounts.filter(a => a.status === 'active' && a.type !== 'investment'), read = heard.map(t => readSpoken(t, { today: s.model.today, accounts, names })), best = Math.max(0, read.findIndex(x => x.amount)), r = read[best], f = $('#form'), total = f.elements.amount; if (r.many) total.value = '';
-  fillIn(f, { ...r, merchant: r.merchant || null }); if (r.accountId) f.elements.accountId.value = r.accountId; if (f.elements.refund.checked !== r.refund) { f.elements.refund.checked = r.refund; if (r.refund) f.elements.refund.closest('details').open = true; }
-  tell([`He oído: «${heard[best]}».`, r.many ? 'Has dicho varios importes: escribe tú el total.' : total.value ? 'Compruébalo antes de guardar.' : 'Falta el importe.', twinOf(r)].filter(Boolean).join(' ')); if (!total.value) total.focus({ preventScroll: true });
+  const names = s.model.data.transactions.slice(-1500).map(t => t.merchant || t.description).filter(t => !/\d/.test(t) && t.split(' ').length < 4), accounts = s.accounts.filter(a => a.status === 'active' && a.type !== 'investment'), read = heard.map(t => readSpoken(t, { today: s.model.today, accounts, names, categories: sayable(s.book) })), best = Math.max(0, read.findIndex(x => x.amount)), r = read[best], f = $('#form'), total = f.elements.amount; if (r.many) total.value = '';
+  fillIn(f, { ...r, merchant: r.merchant || null }); if (r.category) sayCategory(f, r); if (r.accountId) f.elements.accountId.value = r.accountId; if (f.elements.refund.checked !== r.refund) { f.elements.refund.checked = r.refund; if (r.refund) f.elements.refund.closest('details').open = true; }
+  tell([`He oído: «${heard[best]}».`, r.account && !r.accountId && `No hay ninguna cuenta «${r.account}»: elígela abajo.`, r.category && !f.elements.categoryId.value && `No hay ninguna categoría «${r.category}»: elígela abajo.`, r.many ? 'Has dicho varios importes: escribe tú el total.' : total.value ? 'Compruébalo antes de guardar.' : 'Falta el importe.', twinOf(r)].filter(Boolean).join(' ')); if (!total.value) total.focus({ preventScroll: true });
+}
+/** La categoría dicha manda sobre la propuesta. Si no se encuentra, se deja sin elegir. */
+function sayCategory(f, said) {
+  const id = chosenBy(said, f.elements.categoryId.value || null, s.book); form.chosen = true; setCategory(s, f, id); if (id && !f.elements.description.value.trim()) f.elements.description.value = said.category; fit();
 }
 /** Escribe en el formulario lo leído de un recibo o de lo dicho. Lo que falta se queda como estaba. */
 function fillIn(f, { kind = 'expense', amount, date, description, merchant }) {

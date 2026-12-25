@@ -4,7 +4,7 @@ import { button } from './common.js';
 import { check, field, form, text } from './forms.js';
 import { formatDate, today } from '../domain/dates.js';
 import { AppError } from '../data/errors.js';
-import { ask, mailboxUrl, savedMailbox, saveMailbox } from '../note/mailbox.js';
+import { ask, LATEST, mailboxUrl, savedMailbox, saveMailbox } from '../note/mailbox.js';
 import { secret } from '../note/script.js';
 
 const day = at => formatDate(today(new Date(at)));
@@ -14,7 +14,7 @@ export function mailboxSection(s) {
   const saved = savedMailbox(s.config), ready = Boolean(saved?.url), m = s.mail ?? {}, ok = ready && m.known && !m.error;
   return html`<section><h2>Anotar sin entrar</h2><ul class="set">
     ${item('Icono «Anotar»', 'Mantén pulsado el icono de Remanso y arrastra «Anotar» a la pantalla de inicio. Si no sale, vuelve a instalar la app.', html`<a class="btn" href="#anotar">Probar</a>`)}
-    ${item('Buzón', !ready ? 'Guarda lo anotado hasta que alguien abre Remanso. Sin él, cada nota espera en su móvil.' : m.error ? m.error : m.known ? m.waiting ? `Funciona. Hay ${m.waiting === 1 ? '1 nota' : `${m.waiting} notas`} por pasar a las cuentas.` : 'Funciona' : 'Comprobando…', s.canEdit && button(ready ? 'Cambiar' : 'Crear', 'mailbox', { aria: `${ready ? 'Cambiar' : 'Crear'} el buzón` }))}
+    ${item('Buzón', !ready ? 'Guarda lo anotado hasta que alguien abre Remanso. Sin él, cada nota espera en su móvil.' : m.error ? m.error : m.known ? m.waiting ? `Funciona. Hay ${m.waiting === 1 ? '1 nota' : `${m.waiting} notas`} por pasar a las cuentas.` : m.version < LATEST ? 'Funciona, pero hay un código más nuevo. Pulsa «Cambiar» para copiarlo.' : 'Funciona' : 'Comprobando…', s.canEdit && button(ready ? 'Cambiar' : 'Crear', 'mailbox', { aria: `${ready ? 'Cambiar' : 'Crear'} el buzón` }))}
     ${ok && html`${m.phones.map(p => item(`Dispositivo de ${p.name || 'alguien'}${p.id === m.here ? ' (este)' : ''}`, `Enlazado el ${day(p.at)}`, s.canEdit && button('Quitar', 'unlink', { id: p.id, kind: 'phone', aria: `Quitar el dispositivo de ${p.name}` }, 'link')))}
       ${s.canEdit && !m.phones.some(p => p.id === m.here) && item('Este dispositivo', 'Aún no envía sus notas al buzón. Se enlaza solo la primera vez que anotas.', button('Enlazar', 'link-phone'))}
       ${m.telegram ? m.bot ? html`${item('Bot de Telegram', `@${m.bot}`, s.canEdit && button('Quitar', 'bot-off', { aria: 'Quitar el bot' }, 'link'))}${m.chats.map(c => item(`Telegram de ${c.name || 'alguien'}`, `Vinculado el ${day(c.at)}`, s.canEdit && button('Quitar', 'unlink', { id: c.id, kind: 'chat', aria: `Quitar el Telegram de ${c.name}` }, 'link')))}${s.canEdit && item('Tu Telegram', 'Cada persona vincula el suyo desde aquí. A nadie más le contesta el bot.', button('Vincular', 'chat', { aria: 'Vincular mi Telegram' }))}`

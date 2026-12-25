@@ -4,8 +4,8 @@ import { readSpoken } from '../import/spoken.js';
 
 const CASH = [{ id: 'cash', name: 'efectivo', type: 'cash' }];
 export function understand(text, today) {
-  const { accountId, ...said } = readSpoken(text, { today, accounts: CASH });
-  return { ...said, cash: accountId === 'cash' };
+  const { accountId, categoryId, ...said } = readSpoken(text, { today, accounts: CASH }), cash = accountId === 'cash';
+  return { ...said, cash, account: cash ? '' : said.account };
 }
 /** De varias formas de escribir lo oído, la primera con un importe claro. */
 export function best(texts, today) { const all = texts.map(text => ({ text, ...understand(text, today) })); return all.find(x => x.amount) ?? all[0]; }
