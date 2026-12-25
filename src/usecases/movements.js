@@ -4,9 +4,8 @@ import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
 import { periodOf } from '../domain/periods.js';
 import { formatDate } from '../domain/dates.js';
-import { formatMoney } from '../domain/money.js';
 import { ACCOUNT_ORDER } from '../domain/accounts.js';
-import { assertSpends } from './misplaced.js';
+import { assertActive, assertSpends } from './misplaced.js';
 import { readySplit, setParts } from './split.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
@@ -15,18 +14,20 @@ const remove = (table, { id, version }) => ({ table, op: 'delete', record: { id,
 /** Un periodo cerrado no admite cambios: hay que usar el abierto o reabrirlo con un motivo. */
 export function assertOpen(model, date) { const p = periodOf(model.periods, date); if (p?.closed) throw new AppError(`${p.name} ya está cerrado. Asigna el movimiento a otro mes o reábrelo en Informes.`); }
 function assertAccount(model, accountId, bankDate) {
-  const a = model.data.accounts.find(x => x.id === accountId); if (!a) throw new AppError('Elige una cuenta.', { at: 'accountId' });
+  const a = model.data.accounts.find(x => x.id === accountId); if (!a) throw new AppError('Elige una cuenta.', { at: 'accountId' }); assertActive(model, accountId);
   if (bankDate && bankDate < a.openingDate) throw new AppError(`«${a.name}» empieza el ${formatDate(a.openingDate)}. Lo anterior ya está en su saldo inicial.`);
 }
 /** Fecha presupuestaria para que un movimiento cuente en el periodo elegido, conservando la fecha del banco. */
 export const budgetDateFor = (date, period) => date < period.from ? period.from : date > period.to ? period.to : date;
 
+/** Un movimiento o, si es un traspaso, sus dos partes. */
+const sidesOf = ({ data }, t) => t.transferId ? data.transactions.filter(x => x.transferId === t.transferId) : [t];
 /** input: { id?, version?, type, amount (céntimos, positivo), refund, accountId, toAccountId, date, posted, budgetDate, description, categoryId, merchant, notes, reserveId, incomeRuleId, recurringExpenseId, expectedDate, parts: [{ key, categoryId, amount }] si se divide } */
 export function saveMovement(model, input) {
   const { data, today } = model, old = input.id ? data.transactions.find(t => t.id === input.id) : null;
   if (!(input.amount > 0)) throw new AppError('Escribe un importe mayor que cero, por ejemplo 25,00.');
   if (input.posted && input.date > today) throw new AppError('Un movimiento ya hecho no puede tener fecha futura. Desmarca «Ya está hecho» si es un previsto.');
-  if (old) assertOpen(model, old.budgetDate); assertOpen(model, input.budgetDate); assertAccount(model, input.accountId, input.posted && input.date); if (input.type === 'expense') assertSpends(model, input.accountId);
+  if (old) { assertOpen(model, old.budgetDate); sidesOf(model, old).forEach(t => assertActive(model, t.accountId)); } assertOpen(model, input.budgetDate); assertAccount(model, input.accountId, input.posted && input.date); if (input.type === 'expense') assertSpends(model, input.accountId);
   const common = { bankDate: input.posted ? input.date : null, budgetDate: input.budgetDate, expectedDate: input.expectedDate || (input.posted ? old?.expectedDate ?? null : input.date), status: input.posted ? 'posted' : 'pending', notes: input.notes || null };
   if (input.type === 'transfer') {
     if (input.accountId === input.toAccountId) throw new AppError('Elige dos cuentas distintas.'); assertAccount(model, input.toAccountId, input.posted && input.date);
@@ -50,11 +51,11 @@ export function saveMovement(model, input) {
   return changes;
 }
 /** Dinero de una reserva sin contar lo que ya va a pagar otros gastos. */
-export function reserveBalance({ data }, reserveId, exceptTransaction) { return data.reserveMovements.filter(m => m.reserveId === reserveId && !(m.transactionId && m.transactionId === exceptTransaction)).reduce((a, m) => a + (m.kind === 'contribution' ? m.amount : -m.amount), 0); }
+export function reserveBalance({ counted }, reserveId, exceptTransaction) { return counted.reserveMovements.filter(m => m.reserveId === reserveId && !(m.transactionId && m.transactionId === exceptTransaction)).reduce((a, m) => a + (m.kind === 'contribution' ? m.amount : -m.amount), 0); }
 
 export function deleteMovement(model, id) {
   const t = model.data.transactions.find(x => x.id === id); if (!t) throw new AppError('Ese movimiento ya no existe.'); assertOpen(model, t.budgetDate);
-  const group = t.transferId ? model.data.transactions.filter(x => x.transferId === t.transferId) : [t];
+  const group = sidesOf(model, t); group.forEach(x => assertActive(model, x.accountId));
   return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, []), ...notedDone(model, group.map(x => x.id))];
 }
 /** «Esta vez no»: la ocurrencia deja de estar prevista. */
@@ -76,6 +77,5 @@ export function saveAccount(model, record) {
   if (moved && closed) throw new AppError('El saldo inicial afectaría a un mes ya cerrado. Usa una fecha posterior al último cierre o «Ajustar saldo».');
   const first = model.data.transactions.filter(t => t.accountId === record.id && t.bankDate).map(t => t.bankDate).sort()[0];
   if (first && record.openingDate > first) throw new AppError(`La cuenta tiene movimientos desde el ${formatDate(first)}. El saldo inicial no puede ser posterior.`);
-  if (record.status === 'closed') { const b = model.accounts.find(a => a.id === record.id)?.balance; if (b) throw new AppError(`La cuenta todavía tiene ${formatMoney(b)}. Pasa ese dinero a otra antes de cerrarla.`); }
   return [change('Accounts', record)];
 }

@@ -1,6 +1,7 @@
 // El sueldo con el que empezó el mes actual, cuando no figura como ingreso. Primero se busca entre lo guardado; solo si no está se saca del saldo inicial. Devuelven cambios para DataProvider.commit().
 import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
+import { isOff } from '../domain/aside.js';
 import { addDays, formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
 import { categoryTree } from '../domain/categories.js';
@@ -20,7 +21,7 @@ const since = (model, period) => addDays(period.from, -usualDays(model));
  * closed: cuántos hay en un mes cerrado, que no se tocan.
  */
 function unnoticed(model, period) {
-  const { data, salaries } = model, from = since(model, period), to = addDays(period.from, NEAR - 1), found = data.transactions.filter(t => { const day = t.bankDate; return t.type === 'income' && t.amount > 0 && day >= from && day <= to && !salaries.is(t); });
+  const { counted: data, salaries } = model, from = since(model, period), to = addDays(period.from, NEAR - 1), found = data.transactions.filter(t => { const day = t.bankDate; return t.type === 'income' && t.amount > 0 && day >= from && day <= to && !salaries.is(t); });
   const shut = t => salaries.periodOf(t.budgetDate)?.closed;
   return { found: found.filter(t => !shut(t)).sort((a, b) => b.amount - a.amount || dayOf(b).localeCompare(dayOf(a))).slice(0, MOST), closed: found.filter(shut).length };
 }
@@ -30,7 +31,7 @@ function unnoticed(model, period) {
  * Solo cabe si las cuentas empiezan con el mes, o unos días antes cuando ya se ha rescatado otro sueldo. Si empiezan más tarde, parte de ese dinero ya se había gastado y hay que traer antes el historial.
  */
 export function firstSalary(model) {
-  const { data, salaries, periods, current } = model, period = periods[current], began = id => { const a = data.accounts.find(x => x.id === id); return a && a.openingDate >= since(model, period) && a.openingDate <= addDays(period.from, NEAR); };
+  const { data, salaries, periods, current } = model, period = periods[current], began = id => { const a = data.accounts.find(x => x.id === id); return a && !isOff(a) && a.openingDate >= since(model, period) && a.openingDate <= addDays(period.from, NEAR); };
   if (!salaries.days || period.closed || enough(period) in data.config) return null;
   const known = data.transactions.filter(t => salaries.is(t)), pays = data.incomeRules.filter(r => !r.endDate && salaries.is({ type: 'income', categoryId: r.categoryId, description: r.name })); if (!known.length && !pays.length) return null;
   // Un sueldo de esos días que alguien dejó en su mes, o que está en un mes cerrado, también está ya anotado.

@@ -29,6 +29,7 @@ import { canSpend, moveExpenses } from '../usecases/misplaced.js';
 import { notedDone } from '../usecases/noted.js';
 import { markOnline } from '../usecases/online.js';
 import { modelAfter } from '../usecases/starting.js';
+import { asideEffect, dependents, heirs, setAside } from '../usecases/aside.js';
 import { ICONS, iconsFor, proposeIcons, setIcons } from '../usecases/icons.js';
 import { splitIcon, withIcon } from '../domain/icons.js';
 import { plain } from '../import/values.js';
@@ -100,7 +101,7 @@ const pickedPays = (f, ids) => new Map(ids.map(id => [id, f.get(`pay-${id}`)]).f
 
 /** Nombre de cada cifra del mes, y las que cuentan solo una parte del movimiento cuando el resto lo paga una reserva. */
 const cat = (s, id) => s.label(id) ?? 'Sin categoría', jarName = (s, id) => s.model.data.reserves.find(r => r.id === id)?.name;
-const FIGURES = { income: 'Ingresos', expense: 'Gastos', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y dinero que ya teníais', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
+const FIGURES = { income: 'Ingresos', expense: 'Gastos', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y cuentas sin contar', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
 const PARTIAL = new Set(['category', 'online-in', 'due', 'used', 'jar-out', 'spent', 'wait']);
 
 /** Lo escrito en el formulario, como una fila del banco, para proponerle categoría. */
@@ -196,9 +197,34 @@ export const FORMS = {
     save: (s, f) => ({ changes: orderAccounts(s.model, [...f.getAll('order'), ...s.accounts.map(a => a.id).filter(id => !f.getAll('order').includes(id))]), message: 'Cuentas ordenadas' })
   },
   account: {
-    open: (s, { a }) => form(a ? 'Editar cuenta' : 'Añadir cuenta', html`${field('Nombre', 'name', html`maxlength="80" required value="${a?.name ?? ''}"`)}${select('Tipo', 'type', Object.entries(ACCOUNT_TYPES), a?.type ?? 'bank')}<div class="pair">${amountField('Saldo inicial (€)', 'openingBalance', a?.openingBalance)}${field('Fecha del saldo', 'openingDate', html`type="date" required value="${a?.openingDate ?? s.model.today}"`)}</div><p class="dim">El saldo que tenía al empezar ese día. Los movimientos se anotan desde entonces.</p>${check('liquid', 'Se puede usar al momento', !a || a.liquid)}${a && check('closed', 'Cuenta cerrada', a.status === 'closed')}`, 'Guardar cuenta', a && button('Borrar', 'delete-account', { id: a.id }, 'btn neg')),
+    open: (s, { a }) => form(a ? 'Editar cuenta' : 'Añadir cuenta', html`${field('Nombre', 'name', html`maxlength="80" required value="${a?.name ?? ''}"`)}${select('Tipo', 'type', Object.entries(ACCOUNT_TYPES), a?.type ?? 'bank')}<div class="pair">${amountField('Saldo inicial (€)', 'openingBalance', a?.openingBalance)}${field('Fecha del saldo', 'openingDate', html`type="date" required value="${a?.openingDate ?? s.model.today}"`)}</div><p class="dim">El saldo que tenía al empezar ese día. Los movimientos se anotan desde entonces.</p>${check('liquid', 'Se puede usar al momento', !a || a.liquid)}${a && html`<p>${button('Ya no usamos esta cuenta: desactivarla', 'set-aside', { id: a.id }, 'link')}</p>`}`, 'Guardar cuenta', a && button('Borrar', 'delete-account', { id: a.id }, 'btn neg')),
     draft: (s, { a }) => a ? { id: a.id, version: a.version } : { id: newId() },
-    save: (s, f, d) => ({ changes: saveAccount(s.model, { ...d, name: text(f, 'name'), type: f.get('type'), openingBalance: cents(f, 'openingBalance'), openingDate: f.get('openingDate'), currency: 'EUR', liquid: f.has('liquid'), status: f.has('closed') ? 'closed' : 'active' }), message: 'Cuenta guardada' })
+    save: (s, f, d) => ({ changes: saveAccount(s.model, { ...d, name: text(f, 'name'), type: f.get('type'), openingBalance: cents(f, 'openingBalance'), openingDate: f.get('openingDate'), currency: 'EUR', liquid: f.has('liquid'), status: 'active' }), message: 'Cuenta guardada' })
+  },
+  /** Desactivar una cuenta: cómo quedarán las cifras y qué pasa con lo que aún se cobra o se paga en ella. */
+  'set-aside': {
+    open(s, { id }) {
+      const a = s.model.accounts.find(x => x.id === id), { income, fixed, planned } = dependents(s.model, id), n = income.length + fixed.length + planned.length, { before, count, months, closed } = asideEffect(s.model, id), loose = s.likely.pairs.filter(p => [p.out, p.into].some(t => t.accountId === id)).length;
+      const after = (key, was) => html`<b id="after-${key}"></b><small class="dim">ahora ${formatMoney(was)}</small>`, crossed = s.transfers().some(t => s.touches(t, id));
+      return form(`Desactivar «${a.name}»`, html`<p>Quedará aparte. No se podrá usar ni contará en ningún total, tampoco en los de meses pasados. No se borra nada: podrás ver lo que contiene y volver a activarla cuando quieras.</p>
+        <h3>Así quedarán vuestras cifras</h3>${html`<div class="then">${sums([['Dinero total', after('total', before.total)], ['Ahorro acumulado', after('saved', before.saved)], ['Disponible hoy', after('available', before.available)]])}</div>`}
+        ${count > 0 && html`<p class="dim">${count === 1 ? 'Deja de contar 1 movimiento' : `Dejan de contar ${count} movimientos`} de ${months === 1 ? 'un mes' : `${months} meses`}.${closed > 0 && ` ${closed === 1 ? 'Uno de esos meses está cerrado y conserva sus cifras' : `${closed} de esos meses están cerrados y conservan sus cifras`}.`}${crossed && ' El dinero que pasó entre esta cuenta y las demás cuenta como ahorro, no como gasto ni ingreso.'}</p>`}
+        ${loose > 0 && html`<p class="note-line">${loose === 1 ? 'Un gasto y un ingreso parecen' : `${loose} gastos e ingresos parecen`} dinero entre esta cuenta y otra. Únelos antes para que no cuenten como gasto o ingreso. ${button('Revisar', 'own-pairs', {}, 'link')}</p>`}
+        ${n > 0 && html`<label>${[...income, ...fixed, ...planned].map(x => `«${x.name ?? x.description}»`).slice(0, 3).join(', ')}${n > 3 ? ` y ${n - 3} más` : ''} ${n === 1 ? 'está previsto en esta cuenta. Pasa' : 'están previstos en esta cuenta. Pasan'} a<select name="moveTo">${options([['', 'Elige qué hacer'], ...listed(s.accounts.filter(x => heirs(s.model, id).some(y => y.id === x.id))), ['none', 'Ninguna: deja de contar']], '')}</select></label>`}`, 'Desactivar');
+    },
+    draft: (s, { id }) => ({ id }),
+    hints(s, f, { id }) { const { after } = asideEffect(s.model, id, f.get('moveTo') || 'none'); return Object.fromEntries(['total', 'saved', 'available'].map(k => [`after-${k}`, formatMoney(after[k])])); },
+    save: (s, f, { id }) => ({ changes: setAside(s.model, id, f.get('moveTo') ?? ''), message: 'Cuenta desactivada', pour: true })
+  },
+  /** Un movimiento de una cuenta desactivada, o un traspaso con ella: se ve entero, pero no se cambia. */
+  'movement-off': {
+    open(s, { kept: t }) {
+      const own = t.transferId ? s.transferText(t) : s.accounts.find(a => a.id === t.accountId)?.name, parts = s.shares(t), when = t.bankDate || t.expectedDate || t.budgetDate, reserve = s.uses.get(t.id) && s.model.data.reserves.find(r => r.id === s.uses.get(t.id))?.name;
+      return html`<h2 id="dlg-t">${t.description}</h2><p class="total listed"><span>${{ income: 'Ingreso', expense: t.amount > 0 ? 'Devolución' : 'Gasto', transfer: 'Entre cuentas', adjustment: 'Ajuste' }[t.type]}</span>${money(t.transferId ? Math.abs(t.amount) : t.amount)}</p>
+        <dl class="facts">${[[t.status === 'posted' ? 'Fecha' : 'Previsto para', formatDate(when)], [t.transferId ? 'Pasó' : 'Cuenta', own], ...(['income', 'expense'].includes(t.type) ? parts.map(p => ['Categoría', `${s.label(p.categoryId) ?? 'Sin categoría'}${parts.length > 1 ? `, ${formatMoney(Math.abs(p.amount))}` : ''}`]) : []), ['Comercio', t.merchant], ['Pagado con', reserve], ['Notas', t.notes]].filter(([, v]) => v).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
+        <p class="note-line">«${s.offOf(t)}» está desactivada. Para cambiar este movimiento, vuelve a activarla.</p><div class="acts shut">${button('Cerrar', 'close')}</div>`;
+    },
+    draft: () => ({})
   },
   balance: {
     open: (s, { a }) => form(`Ajustar saldo de ${a.name}`, html`<p>Según la app hay ${formatMoney(a.balance)}. Escribe el saldo real de hoy.</p>${amountField('Saldo real (€)', 'real', null)}<p class="dim">${a.type === 'investment' ? 'Si hay diferencia, se anota como cambio de valor. Suma o resta en el ahorro, no en «Disponible hoy».' : 'Si hay diferencia, se anota como ajuste. No cuenta como ingreso ni como gasto. Antes, comprueba que no falte un movimiento.'}</p>`, 'Comprobar saldo'),
@@ -220,7 +246,7 @@ export const FORMS = {
       const p = s.model.periods[index], { total, rows, exact } = breakdown(s.model, index, key, id, s.online), net = key === 'expense' ? breakdown(s.model, index, 'online', null, s.online) : null, figure = FIGURES[key], name = typeof figure === 'function' ? figure(s, id) : figure, whole = t => Math.abs(t.amount), part = x => !PARTIAL.has(key) || x.amount === whole(x.t) || x.amount === -x.t.amount ? null : ['used', 'jar-out'].includes(key) ? x.amount : -x.amount;
       const reserve = m => s.model.data.reserves.find(r => r.id === m.reserveId)?.name, note = m => html`<li class="mov"><div><span class="tile" style="--t:${look(reserve(m) ?? '').color}">${icon(m.reserveId ? look(reserve(m) ?? '').icon : 'interna')}</span><span class="what"><span>${m.kind === 'savingsTransfer' ? 'Del ahorro al mes' : m.kind === 'release' ? `Sacado de «${reserve(m)}»` : `Aportado a «${reserve(m)}»`}</span><small class="dim">${shortDate(m.date)}${m.kind === 'savingsTransfer' ? '' : m.source === 'savings' ? ', con el ahorro' : ', con el dinero del mes'}</small></span>${money(m.kind === 'release' ? -m.amount : m.amount)}</div></li>`;
       return html`<h2 id="dlg-t">${name}, ${PERIOD(p)}</h2><p class="total listed"><span>${rows.length === 1 ? '1 movimiento' : `${rows.length} movimientos`}</span>${money(total)}</p>${!exact && html`<p class="dim">La cifra es la que se guardó al cerrar el mes. Los movimientos han cambiado después.</p>`}${key === 'shift' && html`<p class="dim">El banco los tiene en otro mes que el que les toca. Suman los de meses posteriores y restan los de este que llegaron después.</p>`}${net?.rows.length > 0 && html`<p>${button(`Por internet: ${formatMoney(net.total)}`, 'month-moves', { kind: 'online' }, 'link')}</p>`}
-        ${rows.length ? html`<ul class="rows">${rows.map(x => x.t ? movementRow(s, x.t, { part: part(x) }) : note(x.m))}</ul>` : html`<p class="empty">No hay nada este mes.</p>`}<div class="acts shut">${button('Cerrar', 'close')}</div>`;
+        ${rows.length ? html`<ul class="rows">${rows.map(x => x.t ? movementRow(s, x.t, x.t.transferId ? { id: s.shown(x.t), own: true } : { part: part(x) }) : note(x.m))}</ul>` : html`<p class="empty">No hay nada este mes.</p>`}<div class="acts shut">${button('Cerrar', 'close')}</div>`;
     },
     draft: () => ({})
   },

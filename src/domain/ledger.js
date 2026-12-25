@@ -31,8 +31,8 @@ export function computePeriod(data, period, today) {
   // Desfase: lo ya cobrado o pagado de periodos posteriores, menos lo que es de este y llegó al banco después.
   const shift = sum(later, t => t.amount) - sum([...now, ...before].filter(t => t.bankDate > date), t => t.amount);
   const income = sum(now.filter(t => t.type === 'income'), t => t.amount), expense = 0 - sum(now.filter(t => t.type === 'expense'), t => t.amount), adjustments = sum(now.filter(t => t.type === 'adjustment'), t => t.amount);
-  // Lo que suben o bajan las inversiones, y lo que llega de una cuenta vuestra que la app aún no llevaba, es ahorro: no se puede gastar este mes.
-  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)), kept = sum(now.filter(t => t.type === 'adjustment' && (t.importBatchId || investments.has(t.accountId))), t => t.amount);
+  // Lo que suben o bajan las inversiones, y lo que llega de una cuenta vuestra que la app aún no llevaba o que está desactivada, es ahorro: no se puede gastar este mes. También lo que sale hacia una desactivada.
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)), kept = sum(now.filter(t => t.type === 'adjustment' && (t.apart || t.importBatchId || investments.has(t.accountId))), t => t.amount);
 
   // Reservas. Un uso pertenece a la fecha presupuestaria de su gasto y solo cuenta cuando el gasto está pagado.
   const plain = reserveMovements.filter(m => m.kind === 'contribution' || m.kind === 'release'), signed = m => m.kind === 'contribution' ? m.amount : -m.amount, inside = d => d >= from && d <= to;

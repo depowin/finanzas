@@ -38,7 +38,7 @@ Claves: `schemaVersion`, `currency`, `timeZone`, `locale`, `periodType`, `cycleS
 - `openingDate`\*: fecha
 - `currency`\*: `EUR`
 - `liquid`\*: sí/no
-- `status`\*: `active`, `closed`
+- `status`\*: `active`, `closed`. `closed` es una cuenta desactivada: se consulta, pero no cuenta ni se usa.
 
 ### Categories
 

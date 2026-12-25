@@ -3,6 +3,7 @@ import { html } from './html.js';
 import { icon, jar, look } from './drawings.js';
 import { spendingTree } from './categories.js';
 import { button, edit, euros, head, money, movementRow, salaryText, sums, top, PERIOD } from './common.js';
+import { isOff } from '../domain/aside.js';
 import { formatMoney, moneyInput } from '../domain/money.js';
 import { addDays, formatDate } from '../domain/dates.js';
 import { reserveOutlook } from '../domain/forecast.js';
@@ -17,7 +18,7 @@ export const FREQUENCY = { weekly: 'Cada semana', monthly: 'Cada mes', bimonthly
 const empty = text => html`<p class="empty">${text}</p>`;
 
 function rules(s, kind, list) {
-  const row = r => { const over = isOver(s.model, kind, r), next = over ? null : nextDate(s.model, kind, r), who = s.users.find(u => u.id === r.userId)?.name; return html`<li class="two"><div><p>${r.name}</p><p class="dim">${FREQUENCY[r.frequency]}${who ? `, ${who}` : ''}${next ? `, próximo el ${formatDate(next)}` : over ? ', terminado' : ''}</p></div><div class="end">${money(r.amount, kind === 'income' ? 'pos' : '')}${s.canEdit && html`<button type="button" class="link" data-do="rule" data-kind="${kind}" data-id="${r.id}" aria-label="Editar ${r.name}">Editar</button>`}</div></li>`; };
+  const row = r => { const over = isOver(s.model, kind, r), next = over ? null : nextDate(s.model, kind, r), who = s.users.find(u => u.id === r.userId)?.name, off = !over && isOff(s.accounts.find(a => a.id === r.accountId)); return html`<li class="two"><div><p>${r.name}</p><p class="dim">${FREQUENCY[r.frequency]}${who ? `, ${who}` : ''}${off ? '. No cuenta: su cuenta está desactivada' : next ? `, próximo el ${formatDate(next)}` : over ? ', terminado' : ''}</p></div><div class="end">${money(r.amount, kind === 'income' ? 'pos' : '')}${s.canEdit && html`<button type="button" class="link" data-do="rule" data-kind="${kind}" data-id="${r.id}" aria-label="Editar ${r.name}">Editar</button>`}</div></li>`; };
   return html`<ul class="rows">${[...list].sort((a, b) => a.name.localeCompare(b.name, 'es')).map(row)}</ul>`;
 }
 /** Gasto por categorías, de más a menos. Cada una se toca para ver sus movimientos. kind: qué cifra se abre. */

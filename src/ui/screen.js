@@ -2,6 +2,7 @@
 import { unreviewed } from '../usecases/noted.js';
 import { overdue, savedStatements } from '../domain/statements.js';
 import { inOrder } from '../domain/accounts.js';
+import { offAccounts } from '../domain/aside.js';
 import { categoryTree } from '../domain/categories.js';
 import { withIcon } from '../domain/icons.js';
 import { formatDate } from '../domain/dates.js';
@@ -28,8 +29,10 @@ export function screen({ provider, user, model, memory }) {
   // Una transferencia son dos filas; en pantalla es una sola.
   const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
   const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
+  // Lo que solo está en cuentas desactivadas se ve al abrir esas cuentas, no en las listas de cada mes.
+  const off = offAccounts(data), sides = t => pairs.get(t.transferId) ?? [t], counts = t => sides(t).some(x => !off.has(x.accountId));
   for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
-  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null, noted = null, net = null, books = null, review = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null, noted = null, net = null, books = null, review = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(model.counted, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: inOrder(model.accounts, data.config), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
@@ -45,10 +48,14 @@ export function screen({ provider, user, model, memory }) {
     transferText: t => { const p = pairs.get(t.transferId) ?? [t], out = p.find(x => x.amount < 0), into = p.find(x => x.amount > 0); return `de ${names.get(out?.accountId) ?? 'otra cuenta'} a ${names.get(into?.accountId) ?? 'otra cuenta'}`; },
     /** Compras, ventas y cambios de valor: van en Inversiones, no con los movimientos del banco. */
     invested: t => investments.has(t.accountId) || Boolean(t.transferId && pairs.get(t.transferId)?.some(x => investments.has(x.accountId))),
-    movements: i => { const p = model.periods[i]; return visible.filter(t => t.budgetDate >= p.from && t.budgetDate <= p.to); },
+    movements: i => { const p = model.periods[i]; return visible.filter(t => t.budgetDate >= p.from && t.budgetDate <= p.to && counts(t)); },
+    /** La cuenta desactivada por la que un movimiento no se puede cambiar, o undefined. */
+    offOf: t => names.get(sides(t).find(x => off.has(x.accountId))?.accountId),
+    /** ¿Alguna de las dos partes de un traspaso es de esa cuenta? */
+    touches: (t, id) => sides(t).some(x => x.accountId === id),
     /** Lo que cuenta para otros meses, con los cobros previstos de este mes que son del siguiente. */
-    later: () => [...visible.filter(t => t.budgetDate > now.to), ...current.ahead.filter(t => t.virtual)].sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
-    transfers: () => visible.filter(t => t.transferId).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),
+    later: () => [...visible.filter(t => t.budgetDate > now.to && counts(t)), ...current.ahead.filter(t => t.virtual)].sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
+    transfers: () => visible.filter(t => t.transferId && counts(t)).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),
     find: id => visible.find(t => t.id === id) ?? [...current.due, ...current.ahead].find(t => t.id === id),
     shown: t => (visible.includes(t) ? t : visible.find(x => x.transferId === t.transferId) ?? t).id,
     points: () => [...model.periods.slice(Math.max(0, model.current - PAST), model.current).map((p, k) => ({ name: p.name, end: model.result(Math.max(0, model.current - PAST) + k).total, past: true })), ...shown().slice(0, FUTURE + 1)],
@@ -70,7 +77,7 @@ export function screen({ provider, user, model, memory }) {
     monthOf: date => { const p = periodOf(model.calendar, date); return p ? PERIOD(p) : formatDate(date); },
     /** Lo aprendido para proponer categorías, y los movimientos guardados a los que les falta. Los que parecen dinero entre cuentas se revisan aparte. */
     get book() { return book ??= buildBook(data); }, get loose() { return unsorted(model, between()).length; },
-    get sorting() { return sorting ??= { missing: toSort(model, s.book, between()), refine: toRefine(model, s.book), closed: data.transactions.filter(t => !t.categoryId && ['income', 'expense'].includes(t.type)).length - unsorted(model).length }; },
+    get sorting() { return sorting ??= { missing: toSort(model, s.book, between()), refine: toRefine(model, s.book), closed: model.counted.transactions.filter(t => !t.categoryId && ['income', 'expense'].includes(t.type)).length - unsorted(model).length }; },
     get futures() { return usual(); },
     get effect() { return memory.extra ? shown().find(p => p.key === memory.extra.month) : null; }
   };

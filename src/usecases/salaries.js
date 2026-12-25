@@ -21,7 +21,7 @@ export function follow({ salaries }, t, next) {
   const budgetDate = salaries.dateFor(next, date); return salaries.periodOf(budgetDate)?.closed ? next : { ...next, budgetDate };
 }
 /** Sueldos guardados que entraron a final de mes y siguen contando para ese mes. closed: los de meses cerrados, que no se tocan. */
-export function strays({ data, salaries }) {
+export function strays({ counted: data, salaries }) {
   const found = data.transactions.filter(t => { const date = dayOf(t); return date && salaries.is(t) && salaries.nextOf(date) && salaries.periodOf(t.budgetDate) === salaries.periodOf(date) && !(ownMonth(t.id) in data.config); });
   const shut = t => salaries.periodOf(t.budgetDate).closed;
   return { list: found.filter(t => !shut(t)).map(t => ({ t, from: salaries.periodOf(t.budgetDate), to: salaries.nextOf(dayOf(t)) })).sort((a, b) => dayOf(b.t).localeCompare(dayOf(a.t))), closed: found.filter(shut).length };

@@ -4,6 +4,7 @@ import { button, money, sums, top } from './common.js';
 import { icon, TINT } from './drawings.js';
 import { chosenCategory } from './picker.js';
 import { formatMoney, moneyInput } from '../domain/money.js';
+import { isOff } from '../domain/aside.js';
 import { formatDate, shortDate } from '../domain/dates.js';
 import { planImport } from '../import/match.js';
 import { checkStatement } from '../import/statement.js';
@@ -105,7 +106,7 @@ function rowItem(s, r) {
   return html`<li class="imp"><label class="check"><input type="checkbox" data-on="${r.n}" ${r.on ? 'checked' : ''} ${r.problem ? 'disabled' : ''}><span class="what"><span>${name}</span><small class="dim">${dayOf(s, row.date)}${row.text ? `, ${row.text.slice(0, 90)}` : row.kind && row.kind !== row.payee ? `, ${row.kind}` : ''}</small></span></label><span class="num ${row.amount > 0 ? 'pos' : ''}">${row.amount > 0 ? '+' : ''}${formatMoney(row.amount)}</span>
     ${linked && html`<p class="linked">${linked}${t.amount !== undefined && !['pair', 'fill'].includes(r.state) && t.amount !== row.amount ? `. ${r.state === 'expected' ? 'Se preveían' : 'Se apuntó como'} ${formatMoney(Math.abs(t.amount))}` : ''}. ${r.state !== 'fill' && button('No es el mismo', 'import-apart', { id: r.n, aria: `${name}: no es el mismo` }, 'link')}</p>`}
     ${counts && html`<p class="linked">Cuenta para ${s.monthOf(counts)}.</p>`}
-    ${r.before && html`<p class="linked">«${r.before.name}» empieza el ${formatDate(r.before.openingDate)} y su saldo ya cuenta con esto. No es ingreso ni gasto.</p>`}
+    ${r.before && html`<p class="linked">${isOff(r.before) ? `«${r.before.name}» está desactivada: se anota solo en esta cuenta.` : `«${r.before.name}» empieza el ${formatDate(r.before.openingDate)} y su saldo ya cuenta con esto.`} No es ingreso ni gasto.</p>`}
     ${[r.problem, r.reason, row.doubt].filter(Boolean).map(x => html`<p class="linked neg">${x}.</p>`)}
     ${!r.settled && html`<button type="button" class="catpick" data-do="pick-what" data-id="${r.n}" aria-haspopup="dialog" aria-label="Qué es ${name}, ${formatMoney(row.amount)}: ${s.label(r.what.slice(2)) ?? 'sin elegir'}">${rowChoice(s, r)}</button>`}</li>`;
 }

@@ -44,7 +44,7 @@ Cada cuenta empieza el día de su saldo inicial. Si el extracto trae movimientos
 
 Hay aplicaciones que reúnen varios bancos y exportan todo en una sola tabla, con la cuenta de cada movimiento y una categoría en alemán. Se reconoce por sus columnas (`src/import/gathered.js`) y se separa en un extracto por cuenta.
 
-1. **Qué cuenta es cada una.** Se propone por lo que se eligió antes, por el IBAN, por los movimientos que ya tiene o por el nombre. Dos cuentas del archivo pueden llamarse igual, así que se enseña el final de su número. Una cuenta se puede dejar fuera. Sin decidirlas todas no se sigue.
+1. **Qué cuenta es cada una.** Se propone por lo que se eligió antes, por el IBAN, por los movimientos que ya tiene o por el nombre. Dos cuentas del archivo pueden llamarse igual, así que se enseña el final de su número. Una cuenta se puede dejar fuera. Las desactivadas se quedan fuera solas, y lo que otra cuenta les pasó se anota solo en esa otra, sin ser gasto ni ingreso. Sin decidirlas todas no se sigue.
 2. **Qué categoría es cada una.** Se propone lo que se eligió antes; si no, lo que la familia ya puso en esos mismos movimientos; si no, la que encaja por el nombre (`src/import/translate.js`). También puede ser dinero hacia otra cuenta. Las que se dejan sin decidir se deciden en cada movimiento.
 3. **Revisar cuenta a cuenta,** como cualquier extracto. Se puede saltar una. El día elegido para traer el historial se propone en la siguiente.
 

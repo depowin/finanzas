@@ -83,7 +83,7 @@ export function addSubs(model, picked) {
 /** Los demás movimientos con el mismo nombre y la misma categoría que este, en meses sin cerrar. En una tienda donde hay de todo, cada compra va por su lado. */
 export function twins(model, t) {
   const key = x => `${x.amount < 0 ? '-' : '+'}${payeeKey(x.merchant || x.description)}`, mine = key(t); if (mine.length < 2 || !['income', 'expense'].includes(t.type) || (t.type === 'expense' && sellsAll(t.merchant || t.description))) return [];
-  return model.data.transactions.filter(x => x.id !== t.id && x.type === t.type && x.categoryId === t.categoryId && key(x) === mine && !periodOf(model.periods, x.budgetDate)?.closed);
+  return model.counted.transactions.filter(x => x.id !== t.id && x.type === t.type && x.categoryId === t.categoryId && key(x) === mine && !periodOf(model.periods, x.budgetDate)?.closed);
 }
 /** Al pasar a ser un sueldo, o dejar de serlo, cuenta para el mes que le toque. */
 export const recategorize = (model, list, categoryId) => list.map(t => change('Transactions', follow(model, t, { ...t, categoryId })));

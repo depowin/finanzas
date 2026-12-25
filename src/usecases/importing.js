@@ -8,7 +8,7 @@ import { realPayee } from '../import/classify.js';
 import { budgetDateFor, reserveBalance } from './movements.js';
 import { follow } from './salaries.js';
 import { leftAlone } from './transfers.js';
-import { assertSpends } from './misplaced.js';
+import { assertActive, assertSpends } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
 
@@ -25,7 +25,7 @@ export function countsOn(model, { row, state, target, what, before }) {
 /** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. begin: cambios para que las cuentas empiecen antes. */
 export function importChanges(model, plan, { fileName = '', profile = null, begin = [] } = {}) {
   const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'fill', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), left = new Map(), changes = [...begin];
-  if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
+  assertActive(model, account.id); if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
   const saved = profile && { id: newId(), ...profile, settings: JSON.stringify(profile.settings) };
   if (saved && !(saved.version && model.data.importProfiles?.some(p => p.id === saved.id && p.settings === saved.settings && p.accountId === saved.accountId))) changes.push(change('ImportProfiles', saved));
   changes.push(change('ImportBatches', { id: batchId, profileId: saved?.id ?? null, fileName: cut(fileName, 200), importedAt: model.today, accepted: rows.length, rejected: plan.rows.filter(r => r.state === 'new' && !r.on).length }));
@@ -62,13 +62,13 @@ export function undoImport(provider, model, batchId) {
   const batch = provider.get('ImportBatches', batchId); if (!batch) throw new AppError('Esa importación ya no existe.');
   const changes = [{ table: 'ImportBatches', op: 'delete', record: { id: batch.id, version: batch.version } }], gone = new Set(), touch = date => { const p = periodOf(model.periods, date); if (p?.closed) throw new AppError(`${p.name} ya está cerrado. Reábrelo en Informes para deshacer esta importación.`); };
   for (const row of provider.rows.Transactions.filter(r => r.commitId === batch.commitId)) {
-    const now = provider.get('Transactions', row.id); if (!now) continue; touch(now.budgetDate);
+    const now = provider.get('Transactions', row.id); if (!now) continue; touch(now.budgetDate); assertActive(model, now.accountId);
     if (row.version === 1) { gone.add(row.id); changes.push({ table: 'Transactions', op: 'delete', record: { id: row.id, version: now.version } }); }
     else { const before = provider.rows.Transactions.find(r => r.id === row.id && r.version === row.version - 1); touch(before.budgetDate); changes.push({ table: 'Transactions', op: 'update', record: { ...before, version: now.version } }); }
   }
   // Si lo que se deshace era una parte de un movimiento entre cuentas, la otra vuelve a ser lo que era.
   const after = new Map(changes.filter(c => c.table === 'Transactions').map(c => [c.record.id, c])), all = model.data.transactions.filter(t => t.transferId), stays = t => !after.has(t.id) || after.get(t.id).record.transferId === t.transferId;
-  for (const t of all) if (!after.has(t.id) && all.some(x => x.transferId === t.transferId && x !== t && !stays(x))) { touch(t.budgetDate); const c = leftAlone(provider, t); if (c.op === 'delete') gone.add(t.id); changes.push(c); }
+  for (const t of all) if (!after.has(t.id) && all.some(x => x.transferId === t.transferId && x !== t && !stays(x))) { touch(t.budgetDate); assertActive(model, t.accountId); const c = leftAlone(provider, t); if (c.op === 'delete') gone.add(t.id); changes.push(c); }
   for (const row of provider.rows.Accounts.filter(r => r.commitId === batch.commitId && r.version > 1)) {
     const now = provider.get('Accounts', row.id), before = provider.rows.Accounts.find(r => r.id === row.id && r.version === row.version - 1); if (!now || now.openingDate !== row.openingDate || now.openingBalance !== row.openingBalance) continue;
     if (model.data.transactions.some(t => t.accountId === row.id && t.bankDate && t.bankDate < before.openingDate && !gone.has(t.id))) throw new AppError(`«${now.name}» tiene otros movimientos anteriores al ${formatDate(before.openingDate)}. Deshaz antes las importaciones más recientes.`);

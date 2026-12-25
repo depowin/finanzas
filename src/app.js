@@ -11,6 +11,7 @@ import { buildModel, readData } from './domain/model.js';
 import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { splitTransfer } from './usecases/transfers.js';
+import { bringBack } from './usecases/aside.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
 import { noFirstSalary } from './usecases/first-salary.js';
@@ -176,7 +177,7 @@ const ACTIONS = {
     if (!s.accounts.some(a => a.status === 'active')) { openForm('account', {}); return say('Añade primero una cuenta.'); }
     openForm('movement', { planned: b.dataset.kind === 'planned' }); if (b.dataset.kind === 'transfer') { $('[name=type][value=transfer]').checked = true; fit(); }
   },
-  movement: b => { const t = s.find(b.dataset.id); if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
+  movement: b => { const t = s.find(b.dataset.id); if (t && s.offOf(t)) openForm('movement-off', { kept: t }); else if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
   skip: b => { const t = s.find(b.dataset.id); return confirm(`¿Quitar «${t.description}» de lo previsto esta vez?`) && change(() => skipOccurrence(t), 'Quitado de lo previsto'); },
   // Solo lo que se estaba viendo: al releer pueden llegar anotaciones nuevas.
   'noted-ok': () => { const seen = s.noted.map(x => x.t.id); return change(() => notedDone(s.model, seen), 'Repasado'); },
@@ -184,6 +185,8 @@ const ACTIONS = {
   'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
+  'set-aside': b => openForm('set-aside', { id: b.dataset.id }),
+  'bring-back': b => { const { id } = b.dataset; return confirm(`¿Volver a activar «${s.accounts.find(a => a.id === id).name}»? Su saldo y sus movimientos volverán a contar, también en los meses pasados.`) && change(() => bringBack(s.model, id), 'Cuenta activada', true); },
   'order-accounts': () => openForm('order-accounts', {}),
   'move-row': b => { const li = b.closest('li'), up = b.dataset.id === 'up', name = li.querySelector('.what').textContent; if (!shift(li, up)) return; if (!(up ? li.previousElementSibling : li.nextElementSibling)) li.querySelector(`[data-id=${up ? 'down' : 'up'}]`).focus(); $('#order-said').textContent = (`${name}, en el puesto ${[...li.parentElement.children].indexOf(li) + 1}`); },
   balance: b => openForm('balance', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
@@ -442,7 +445,7 @@ async function saveImport() {
   const { imp } = memory, shown = imp.count, place = imp.pdf && pdfPlace(s, imp), pdf = place?.on ? pdfItem(imp, place) : null; await withSession(reload); prepare(); let sent = imp.sent;
   if (!shown) return pdf && savePdf(pdf, '', imp); if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
-    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format) : [])] });
+    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format, imp.off) : [])] });
   }
   const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), said(sent), true);
   if (imp.set) { imp.saved += sent.count + sent.filled; if (imp.at < imp.queue.length - 1) return nextAccount(); }

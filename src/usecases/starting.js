@@ -37,7 +37,7 @@ export function beginAt(model, statement, made, { date, accountId, investmentId,
   if (gain) changes.push({ table: 'Transactions', op: 'create', record: { id: newId(), accountId: investmentId, bankDate: day, budgetDate: day, description: 'Cambio de valor de las inversiones', amount: gain, type: 'adjustment', status: 'posted' } });
   return { cash, worth: { account: invest, opening, bought, gain }, changes };
 }
-const LISTS = { Accounts: 'accounts', Transactions: 'transactions', ReserveMovements: 'reserveMovements' };
+const LISTS = { Accounts: 'accounts', Transactions: 'transactions', ReserveMovements: 'reserveMovements', IncomeRules: 'incomeRules', RecurringExpenses: 'recurringExpenses' };
 /** Cómo quedaría todo si se guardaran esos cambios. */
 export function modelAfter(model, changes) {
   const data = { ...model.data }; for (const [table, key] of Object.entries(LISTS)) { const all = new Map(data[key].map(r => [r.id, r])); for (const c of changes) if (c.table === table) all.set(c.record.id ?? newId(), c.record); data[key] = [...all.values()]; }

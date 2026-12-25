@@ -20,12 +20,12 @@ function grouped(list) {
   return [...groups.values()].sort((a, b) => b.list.length - a.list.length || when(b.list[0]).localeCompare(when(a.list[0])));
 }
 /** Los que no tienen categoría, en meses abiertos. except: los que ya se proponen como dinero entre cuentas. */
-export const unsorted = (model, except = new Set()) => open(model, model.data.transactions.filter(t => own(t) && !t.categoryId && !except.has(t.id)));
+export const unsorted = (model, except = new Set()) => open(model, model.counted.transactions.filter(t => own(t) && !t.categoryId && !except.has(t.id)));
 /** Grupos sin categoría, cada uno con lo que propone la app: { ..., proposal, whole, others }. each: es una sola compra de una tienda donde hay de todo. */
 export const toSort = (model, book, except) => grouped(unsorted(model, except)).map(g => { const { id, whole, others } = guess(asRow(g.list[0]), book, g.kind); return { ...g, proposal: id, whole, others }; });
 /** Grupos que solo tienen la categoría principal y a los que la app les reconoce una subcategoría de esa misma categoría. */
 export function toRefine(model, book) {
-  const tree = categoryTree(model.data.categories), list = open(model, model.data.transactions.filter(t => own(t) && t.categoryId && !tree.parent(t.categoryId) && tree.subs(t.categoryId).length)), byRoot = new Map(); for (const t of list) byRoot.set(t.categoryId, [...(byRoot.get(t.categoryId) ?? []), t]);
+  const tree = categoryTree(model.data.categories), list = open(model, model.counted.transactions.filter(t => own(t) && t.categoryId && !tree.parent(t.categoryId) && tree.subs(t.categoryId).length)), byRoot = new Map(); for (const t of list) byRoot.set(t.categoryId, [...(byRoot.get(t.categoryId) ?? []), t]);
   return [...byRoot].flatMap(([root, items]) => grouped(items).map(g => ({ ...g, key: `${root}:${g.key}`, root, proposal: guess(asRow(g.list[0]), book, g.kind).id }))).filter(g => tree.parent(g.proposal) === g.root);
 }
 /** picked: [[grupo, categoría]] */

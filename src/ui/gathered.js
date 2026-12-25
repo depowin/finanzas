@@ -9,11 +9,11 @@ import { pairKey } from '../import/gathered.js';
 import { isIncomePair, pairName } from '../import/translate.js';
 import { canSpend } from '../usecases/misplaced.js';
 import { startChoices } from '../usecases/starting.js';
-import { proposeAccounts, proposePairs, reviewed, SKIP, statementFor } from '../usecases/gathered.js';
+import { offPlaces, proposeAccounts, proposePairs, reviewed, SKIP, statementFor } from '../usecases/gathered.js';
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`, moves = n => count(n, 'movimiento', 'movimientos'), OWN = { icon: 'interna', color: TINT.interna };
 /** Estado de la importación. who: cuenta del archivo → cuenta de la app. pairs: categoría del archivo → la de la familia. picked: las que ha cambiado la persona, que se conservan aunque cambie las cuentas. queue: las que se van a revisar. */
-export const startSet = (s, file, read) => ({ name: file.name, ...read, step: 'accounts', who: proposeAccounts(s.model, read.set.accounts), pairs: null, picked: new Map(), queue: [], at: 0, saved: 0, from: '' });
+export const startSet = (s, file, read) => ({ name: file.name, ...read, step: 'accounts', who: proposeAccounts(s.model, read.set.accounts), off: offPlaces(s.model, read.set.accounts), pairs: null, picked: new Map(), queue: [], at: 0, saved: 0, from: '' });
 /** Por qué no se puede seguir con lo elegido, o vacío. */
 export function accountsTrouble(s, { set, who }) {
   const ids = [...who.values()], used = ids.filter(id => id && id !== SKIP), twice = used.find((id, i) => used.indexOf(id) !== i); if (ids.some(id => !id)) return 'Elige qué es cada cuenta, o «No traerla».';
@@ -31,7 +31,7 @@ export const known = (s, imp) => { const old = reviewed(s.model, { accounts: imp
 export function startReview(s, imp) { propose(s, imp); imp.queue = brought(imp).map(a => a.key); imp.at = 0; }
 /** Prepara la cuenta que toca. Si en la anterior se eligió desde qué día traer el historial, propone el mismo. */
 export function openAccount(s, imp) {
-  const key = imp.queue[imp.at], statement = statementFor(imp.set, key, imp.who, imp.pairs), accountId = imp.who.get(key), account = s.model.data.accounts.find(a => a.id === accountId), { min, max, dates } = startChoices(s.model, account, statement), day = imp.from && (imp.from < min ? min : imp.from), date = day && day <= max ? day : '';
+  const key = imp.queue[imp.at], statement = statementFor(imp.set, key, imp.who, imp.pairs, imp.off), accountId = imp.who.get(key), account = s.model.data.accounts.find(a => a.id === accountId), { min, max, dates } = startChoices(s.model, account, statement), day = imp.from && (imp.from < min ? min : imp.from), date = day && day <= max ? day : '';
   const invest = new Set(s.accounts.filter(a => a.status === 'active' && !canSpend(a)).map(a => a.id)), used = statement.rows.find(r => invest.has(r.to))?.to;
   Object.assign(imp, { step: 'review', accountId, statement, investmentId: used ?? '', choices: new Map(), start: { date, other: Boolean(date) && !dates.some(([, d]) => d === date), cash: null, worth: null }, unsorted: null, vague: null, sure: false, sent: null, show: {} });
 }

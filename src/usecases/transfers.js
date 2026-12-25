@@ -6,7 +6,9 @@ import { formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
 import { alike } from '../import/classify.js';
 import { BETWEEN, days, MINIMUM, soundsLikeTransfer } from '../import/match.js';
+import { offAccounts } from '../domain/aside.js';
 import { assertOpen } from './movements.js';
+import { assertActive } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
 const FAR = 20, said = t => [t.description, t.merchant, t.notes].filter(Boolean).join(' '), money = t => t.type === 'income' || t.type === 'expense' || (t.type === 'adjustment' && Boolean(t.importBatchId));
@@ -14,12 +16,12 @@ const closed = (model, t) => Boolean(periodOf(model.periods, t.budgetDate)?.clos
 /** Marca de que dos movimientos no son el mismo dinero, para no volver a proponerlos. Va en la tabla Config. */
 const apartKey = (a, b) => `separados:${[a.id, b.id].sort().join(':')}`;
 
-/** Parejas de gasto e ingreso que parecen el mismo dinero en dos cuentas. sure: además lo dice su texto. later: las que están en meses cerrados. */
+/** Parejas de gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa: unirlas quita un gasto que no lo es. sure: además lo dice su texto. later: las que están en meses cerrados. */
 export function likelyPairs(model, people = []) {
-  const { data } = model, reserved = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), names = new Map(data.accounts.map(a => [a.id, a.name])), into = new Map(), found = [];
+  const { data } = model, reserved = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), names = new Map(data.accounts.map(a => [a.id, a.name])), into = new Map(), found = [], off = offAccounts(data);
   const list = data.transactions.filter(t => free(t) && !reserved.has(t.id)); for (const t of list) if (t.amount > 0) into.set(t.amount, [...(into.get(t.amount) || []), t]);
   for (const out of list) for (const t of (out.amount < 0 && into.get(-out.amount)) || []) {
-    if (t.accountId === out.accountId || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > BETWEEN || apartKey(out, t) in data.config) continue;
+    if (t.accountId === out.accountId || (off.has(t.accountId) && off.has(out.accountId)) || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > BETWEEN || apartKey(out, t) in data.config) continue;
     const sure = soundsLikeTransfer(said(out)) || soundsLikeTransfer(said(t)) || alike(said(out), said(t)) || alike(said(out), names.get(t.accountId)) || alike(said(t), names.get(out.accountId)) || people.some(n => alike(said(out), n) || alike(said(t), n));
     if (sure || t.amount >= MINIMUM) found.push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 10) });
   }
@@ -43,7 +45,7 @@ export function joinPair(model, a, b) {
 /** ¿Qué pasa si la otra parte no está anotada? 'add': se anota también allí. 'before': esa cuenta empezó después y su saldo inicial ya cuenta con ese dinero. */
 export const missingSide = (t, account) => t.bankDate && account.openingDate > t.bankDate ? 'before' : 'add';
 export function moveBetween(model, t, accountId) {
-  usable(model, t); const account = model.data.accounts.find(a => a.id === accountId); if (!account || accountId === t.accountId) throw new AppError('Elige la otra cuenta.', { at: 'other' });
+  usable(model, t); const account = model.data.accounts.find(a => a.id === accountId); if (!account || accountId === t.accountId) throw new AppError('Elige la otra cuenta.', { at: 'other' }); [t.accountId, accountId].forEach(id => assertActive(model, id));
   if (missingSide(t, account) === 'before') {
     if (!t.importBatchId) throw new AppError(`«${account.name}» empieza el ${formatDate(account.openingDate)}. Lo anterior ya está en su saldo inicial.`, { at: 'other' });
     const [first, ...rest] = asTransfer(model, t, null); return [{ ...first, record: { ...first.record, type: 'adjustment' } }, ...rest];
@@ -63,7 +65,7 @@ const legs = (model, t) => t.transferId ? model.data.transactions.filter(x => x.
 export const canSplit = (provider, model, t) => (t.type === 'transfer' || t.type === 'adjustment') && legs(model, t).some(x => before(provider, x));
 /** Vuelve a contar cada parte por su lado, con la categoría que tenía. */
 export function splitTransfer(provider, model, t) {
-  const list = legs(model, t); list.forEach(x => assertOpen(model, x.budgetDate)); if (!canSplit(provider, model, t)) throw new AppError('Esa transferencia se anotó a mano. Puedes borrarla.');
+  const list = legs(model, t); list.forEach(x => { assertOpen(model, x.budgetDate); assertActive(model, x.accountId); }); if (!canSplit(provider, model, t)) throw new AppError('Esa transferencia se anotó a mano. Puedes borrarla.');
   return [...list.map(x => leftAlone(provider, x)), ...(list.length === 2 && list.every(x => before(provider, x)) ? keepApart(model, ...list) : [])];
 }
 /** Una parte, cuando deja de tener la otra: vuelve a ser lo que era o, si solo completaba la pareja, se borra. */

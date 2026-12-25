@@ -8,7 +8,7 @@ El código está en `src/domain` y no conoce ni las pantallas ni Google. Todo so
 
 | Parte | Cómo se calcula |
 | --- | --- |
-| Dinero total | Saldos iniciales más todos los movimientos contabilizados hasta hoy, en todas las cuentas |
+| Dinero total | Saldos iniciales más todos los movimientos contabilizados hasta hoy, en todas las cuentas que no están desactivadas |
 | Ahorro acumulado | Lo generado en periodos anteriores, más los cambios de valor del periodo, menos lo que había en reservas al empezar, lo aportado a reservas desde el ahorro y lo traído al mes |
 | Reservas | Aportaciones, menos lo sacado y lo gastado con ellas |
 | Comprometido | Gastos pendientes hasta el fin del periodo, atrasos incluidos, menos la parte que pagará su reserva |
@@ -43,6 +43,19 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
 - **Cambio de valor:** el ajuste de una cuenta de inversión, o el dinero que llega de una cuenta propia que la app aún no llevaba. Va al ahorro acumulado y nunca a «Disponible hoy».
 - **Inversiones y otras posiciones** suman al total y se indican aparte como no disponibles al momento. Las compras, ventas y cambios de valor se ven en Inversiones, no entre los movimientos del banco. Dentro de una cuenta del banco se resumen en una línea por mes, para que el saldo final se pueda comprobar.
 - **Saldo al final de cada mes de una cuenta:** saldo inicial más lo contabilizado hasta ese día, por la fecha del banco. Una compra asignada a otro mes cuenta aquí en el día en que se cargó.
+
+## Cuentas desactivadas
+
+Una cuenta que ya no se usa se pone aparte: se ve lo que contiene, pero no cuenta en ninguna cifra, tampoco en las de meses pasados, y no se puede usar. No hace falta que esté a cero. El código está en `domain/aside.js`, que quita esas cuentas de los datos antes de calcular; nada de lo guardado cambia, así que al volver a activarla todo queda como estaba.
+
+- **Traspasos con una cuenta activa.** El saldo de la activa sigue siendo el del banco. El dinero que le llegó de la desactivada, o que salió hacia ella, va al ahorro acumulado, como el de una cuenta que la app no llevaba. Nunca es ingreso, gasto ni «Disponible hoy». Un traspaso sin hacer deja de estar previsto.
+- **Reservas.** Lo que una reserva pagó desde esa cuenta sigue descontado de la reserva.
+- **Lo que falta por cobrar o pagar en ella** (ingresos y gastos fijos, y previstos) pasa a la cuenta que elija la persona o deja de contar mientras esté desactivada. Hay que elegirlo: si un pago desapareciera sin decirlo, «Disponible hoy» subiría sin motivo. Lo ya pagado no se repite.
+- **Meses cerrados.** Conservan las cifras del cierre y no se avisa de que hayan cambiado. Los abiertos se calculan sin la cuenta.
+- **No se puede usar:** no se ofrece al anotar, dictar, importar ni pasar dinero, y los casos de uso rechazan altas, cambios y borrados en ella. Sus movimientos no salen en las listas de cada mes ni en lo que falta por revisar.
+- **Una excepción:** si un gasto de una cuenta activa era en realidad dinero que pasó a la desactivada, se pueden unir. Los saldos no cambian y deja de contar como gasto.
+- **Parte del sueldo** sí sigue leyendo lo cobrado y pagado en ella. Es un control de lo que tocaba y se pagó; si faltara, se daría por no cobrado y sus pagos pasarían a otros meses.
+- Antes de desactivarla, la app enseña cómo quedarán el dinero total, el ahorro y «Disponible hoy».
 
 ## Lo que se repite
 

@@ -8,6 +8,7 @@ import { formatMoney } from '../domain/money.js';
 import { accountHistory } from '../domain/history.js';
 import { sum } from '../domain/ledger.js';
 import { grouped } from '../domain/accounts.js';
+import { isOff } from '../domain/aside.js';
 import { ACCOUNT_TYPES } from './forms.js';
 
 /** Lo que se dice de una cuenta. En su grupo sobra el tipo: ya lo pone la tapa. */
@@ -19,41 +20,42 @@ function card(s, a) {
   return s.canEdit ? html`<li class="swipe"><div class="under">${button(html`${icon('ajustar')}Ajustar`, 'balance', { id: a.id, aria: `Ajustar saldo de ${a.name}` }, '')}${button(html`${icon('editar')}Editar`, 'account', { id: a.id, aria: `Editar ${a.name}` }, '')}</div>${body}</li>` : html`<li>${body}</li>`;
 }
 const hint = (s, list) => html`<div class="hint"><p class="dim">Toca una cuenta para ver sus movimientos.${s.canEdit && html`<span class="touch"> Deslízala a la derecha para ajustar el saldo o editarla.</span>`}</p>${s.canEdit && grouped(list).some(g => g.list.length > 1) && button('Ordenar', 'order-accounts', {}, 'link')}</div>`;
-const total = list => sum(list, a => a.balance), active = s => s.accounts.filter(a => a.status === 'active');
+const total = list => sum(list, a => a.balance), active = s => s.accounts.filter(a => !isOff(a));
 /** Un grupo de cuentas, con su nombre y su total en la tapa. */
 const group = (s, { type, name, list }) => html`<section class="purse"><div class="lid" style="--t:${TINT[type]}"><h2>${name}</h2>${money(total(list))}</div><ul class="accs">${list.map(a => card(s, a))}</ul>${type === 'investment' && html`<a class="more-link" href="#inversiones">Compras, ventas y cambios de valor${icon('right')}</a>`}</section>`;
-const shut = (s, list) => list.length > 0 && html`<details class="purse"><summary>Cerradas (${list.length})</summary><ul class="accs">${list.map(a => html`<li>${face(s, a)}</li>`)}</ul></details>`;
+/** Las desactivadas, aparte y plegadas. Solo se abren para ver lo que contienen. */
+const shut = (s, list) => list.length > 0 && html`<details class="purse off"><summary>Desactivadas (${list.length})</summary><p class="dim">No cuentan en ningún total ni se pueden usar. Toca una para ver lo que contiene.</p><ul class="accs">${list.map(a => html`<li>${face(s, a)}</li>`)}</ul></details>`;
 
 function accountsView(s) {
   const { model } = s, r = model.result(model.current), open = active(s), moves = s.transfers().filter(t => !s.invested(t));
-  return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide"><p class="total"><span>En todas las cuentas</span>${money(total(model.accounts))}</p>${hint(s, open)}<div class="purses">${grouped(open).map(g => group(s, g))}${shut(s, s.accounts.filter(a => a.status === 'closed'))}</div></section>
+  return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide"><p class="total"><span>En todas las cuentas</span>${money(total(open))}</p>${hint(s, open)}<div class="purses">${grouped(open).map(g => group(s, g))}${shut(s, s.accounts.filter(isOff))}</div></section>
     <section class="eq"><h2>${r.ok ? 'El saldo cuadra' : 'El saldo no cuadra'}</h2><p class="dim lead">Lo que hay en las cuentas coincide con lo que veis en la estantería.</p>${sums([['Disponible hoy', r.available], ['Comprometido', r.committed], ['Reservas', r.reserved], ['Ahorro acumulado', r.saved], ...(r.shift ? [['De otro mes', r.shift]] : []), ['Dinero total', r.total, 1], ...(r.transit ? [['De ello, en camino entre cuentas', r.transit]] : [])])}</section>
-    <section>${head('Entre cuentas propias', s.canEdit && s.accounts.filter(a => a.status === 'active').length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${pending(s, { loose: false })}${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
+    <section>${head('Entre cuentas propias', s.canEdit && open.length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${pending(s, { loose: false })}${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
 }
 
 const row = (s, t) => movementRow(s, t, { id: s.shown(t), own: true });
 /** Todo lo de una cuenta, del mes actual hacia atrás. En las del banco, las compras de valores se resumen en una línea. */
 function accountView(s) {
-  const a = s.accounts.find(x => x.id === s.accountId), invest = a.type === 'investment', months = accountHistory(s.model, [a.id]).reverse(), due = s.model.result(s.model.current).due.filter(t => t.accountId === a.id);
+  const a = s.accounts.find(x => x.id === s.accountId), invest = a.type === 'investment', off = isOff(a), back = invest && !off, months = accountHistory(s.model, [a.id]).reverse(), due = s.model.result(s.model.current).due.filter(t => t.accountId === a.id);
   const month = m => {
     const now = m.index === s.model.current, own = invest ? m.list : m.list.filter(t => !s.invested(t)), aside = invest ? [] : m.list.filter(t => s.invested(t)), sent = sum(aside, t => t.amount);
     return html`<section class="month"><div class="closing"><h2>${m.period.name} <small>${m.period.label}</small></h2><p><small>${now ? 'Saldo hoy' : 'Saldo al final'}</small>${money(m.closing)}</p></div>
       ${m.list.length ? html`<ul class="rows">${aside.length > 0 && html`<li class="mov"><a href="#inversiones"><span class="tile" style="--t:${TINT.investment}">${icon('investment')}</span><span class="what"><span>${sent > 0 ? 'Traído de inversiones' : 'Pasado a inversiones'}</span><small class="dim">${aside.length === 1 ? '1 movimiento' : `${aside.length} movimientos`}, en Inversiones</small></span>${money(sent)}</a></li>`}${own.map(t => row(s, t))}</ul>` : html`<p class="empty">Sin movimientos.</p>`}</section>`;
   };
-  return html`<a class="back" href="#${invest ? 'inversiones' : 'cuentas'}">${icon('left')}${invest ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && html`${button('Ajustar saldo', 'balance', { id: a.id })}${button('Editar', 'account', { id: a.id, aria: `Editar ${a.name}` })}`)}<div class="sheet">${s.notices}
+  return html`<a class="back" href="#${back ? 'inversiones' : 'cuentas'}">${icon('left')}${back ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && (off ? button('Volver a activar', 'bring-back', { id: a.id, aria: `Volver a activar ${a.name}` }) : html`${button('Ajustar saldo', 'balance', { id: a.id })}${button('Editar', 'account', { id: a.id, aria: `Editar ${a.name}` })}${button('Desactivar', 'set-aside', { id: a.id, aria: `Desactivar ${a.name}` })}`))}<div class="sheet">${s.notices}${off && html`<p class="why">Esta cuenta está desactivada. No cuenta en ningún total ni se puede usar, pero conserva todo lo que contiene.</p>`}
     ${due.length > 0 && html`<h2 class="group first-group">Previstos hasta fin de mes</h2><ul class="rows">${due.map(t => movementRow(s, t))}</ul>`}${months.slice(0, s.months).map(month)}
     ${months.length > s.months ? html`<p class="lead">${button('Ver meses anteriores', 'more-months')}</p>` : html`<p class="dim lead">La cuenta empieza el ${formatDate(a.openingDate)} con ${formatMoney(a.openingBalance)}.</p>`}</div>`;
 }
 
 /** Banco e Inversiones, una pestaña al lado de la otra. En pantallas grandes ya están en el menú. */
-export const sides = (s, at) => s.accounts.some(a => a.type === 'investment') && html`<nav class="seg two sides" aria-label="Movimientos">${[['movimientos', 'Banco'], ['inversiones', 'Inversiones']].map(([k, t]) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${t}</a>`)}</nav>`;
+export const sides = (s, at) => active(s).some(a => a.type === 'investment') && html`<nav class="seg two sides" aria-label="Movimientos">${[['movimientos', 'Banco'], ['inversiones', 'Inversiones']].map(([k, t]) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${t}</a>`)}</nav>`;
 function investmentsView(s) {
-  const list = active(s).filter(a => a.type === 'investment'), all = s.accounts.filter(a => a.type === 'investment');
-  return html`${top('Inversiones', 'Aparte de los movimientos del banco', s.canEdit && all.length > 0 && html`<a class="btn" href="#importar">Importar</a>`)}${sides(s, 'inversiones')}<div class="sheet">${s.notices}${!all.length ? html`<p class="empty">Todavía no hay ninguna cuenta de inversión. Añade una de tipo «Inversión» con lo que vale hoy. Las compras de valores no contarán como gasto.</p>${s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main')}`
-    : html`<p class="total"><span>Valor hoy</span>${money(total(all))}</p>${hint(s, list)}<ul class="accs">${list.map(a => card(s, a))}</ul>${shut(s, all.filter(a => a.status === 'closed'))}${monthBar(s.model.periods)}${pager(s.model.periods)}`}</div>`;
+  const list = active(s).filter(a => a.type === 'investment'), off = shut(s, s.accounts.filter(a => a.type === 'investment' && isOff(a)));
+  return html`${top('Inversiones', 'Aparte de los movimientos del banco', s.canEdit && list.length > 0 && html`<a class="btn" href="#importar">Importar</a>`)}${sides(s, 'inversiones')}<div class="sheet">${s.notices}${!list.length ? html`<p class="empty">No hay ninguna cuenta de inversión en uso. Añade una de tipo «Inversión» con lo que vale hoy. Las compras de valores no contarán como gasto.</p>${s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main')}${off}`
+    : html`<p class="total"><span>Valor hoy</span>${money(total(list))}</p>${hint(s, list)}<ul class="accs">${list.map(a => card(s, a))}</ul>${off}${monthBar(s.model.periods)}${pager(s.model.periods)}`}</div>`;
 }
 export function investmentsPage(s, i) {
-  const m = accountHistory(s.model, s.accounts.filter(a => a.type === 'investment').map(a => a.id)).find(x => x.index === i), now = i === s.model.current; if (!m) return html`<p class="empty">Las inversiones empiezan más tarde.</p>`;
+  const m = accountHistory(s.model, active(s).filter(a => a.type === 'investment').map(a => a.id)).find(x => x.index === i), now = i === s.model.current; if (!m) return html`<p class="empty">Las inversiones empiezan más tarde.</p>`;
   const add = test => sum(m.list.filter(test), t => t.amount), kind = { bought: t => t.type === 'transfer' && t.amount > 0, sold: t => t.type === 'transfer' && t.amount < 0, value: t => t.type === 'adjustment' }, rest = add(t => !['transfer', 'adjustment'].includes(t.type));
   return html`${sums([['Valor al empezar', m.opening], ...(m.started ? [['Valor inicial de la cuenta', m.started]] : []), ['Comprado', add(kind.bought)], ...(add(kind.sold) ? [['Vendido', add(kind.sold)]] : []), ['Cambio de valor', add(kind.value)], ...(rest ? [['Otros movimientos', rest]] : []), [now ? 'Valor hoy' : 'Valor al final del mes', m.closing, 1]])}
     ${m.list.length ? html`<ul class="rows">${m.list.map(t => row(s, t))}</ul>` : html`<p class="empty">Este mes no hay compras ni ventas.</p>`}${now && s.canEdit && html`<p class="dim lead">Para anotar lo que han subido o bajado, usa «Ajustar saldo» y escribe su valor de hoy.</p>`}`;

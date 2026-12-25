@@ -1,4 +1,5 @@
 // Compara un extracto con lo que ya está anotado. No guarda nada: propone qué hacer con cada fila y la persona decide.
+import { isOff } from '../domain/aside.js';
 import { addDays, formatDate } from '../domain/dates.js';
 import { occurrences } from '../domain/recurrence.js';
 import { periodOf } from '../domain/periods.js';
@@ -64,8 +65,8 @@ export function planImport(model, { statement, accountId, investmentId = null, c
     if (base.state === 'new') {
       const to = base.what.startsWith('t:') && data.accounts.find(a => a.id === base.what.slice(2)); if (row.invest && !base.what) base.problem = 'Elige a qué cuenta de inversión va';
       if (row.own && !base.what && choice.what === undefined) base.problem = 'Según el archivo, es dinero entre vuestras cuentas. Elige la otra cuenta o, si no lo es, una categoría';
-      // La otra cuenta empieza después: su saldo inicial ya cuenta con este dinero. Se anota solo aquí, sin ser ingreso ni gasto.
-      if (to && to.openingDate > row.date) base.before = to;
+      // La otra cuenta empieza después, y su saldo inicial ya cuenta con este dinero, o está desactivada. Se anota solo aquí, sin ser ingreso ni gasto.
+      if (to && (to.openingDate > row.date || isOff(to))) base.before = to;
       if (closed(row.date)) { const p = periodOf(periods, row.date); base.moved = periods.find(x => !x.closed && x.from > row.date); base.reason = `${p.name} está cerrado. Si lo marcas, contará para ${base.moved.name.toLowerCase()}`; }
     }
     base.on = !base.problem && (choice.on ?? !(base.moved || row.doubt)); return base;
