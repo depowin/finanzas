@@ -1,5 +1,6 @@
 // Presupuestos, ingresos y gastos que se repiten y tipo de periodo. Devuelven cambios para DataProvider.commit().
 import { newId } from '../data/schema.js';
+import { assertSpends } from './misplaced.js';
 import { AppError } from '../data/errors.js';
 import { addDays, formatDate } from '../domain/dates.js';
 import { dates, occurrences } from '../domain/recurrence.js';
@@ -28,7 +29,7 @@ export function nextDate({ data, today }, kind, rule) {
 }
 /** input: { id?, version?, name, amount, frequency, next, endDate, accountId, categoryId, userId, reserveId } */
 export function saveRule(model, kind, { next, ...input }) {
-  positive(input.amount); if (!input.accountId) throw new AppError('Elige una cuenta.');
+  positive(input.amount); if (!input.accountId) throw new AppError('Elige una cuenta.', { at: 'accountId' }); if (kind === 'expense') assertSpends(model, input.accountId);
   if (input.endDate && input.endDate < next) throw new AppError('La última fecha no puede ser anterior a la próxima.');
   const old = input.version ? listOf(model.data, kind).find(r => r.id === input.id) : null;
   // Conserva el inicio original (y su día 31) mientras no se cambien la fecha ni la frecuencia.

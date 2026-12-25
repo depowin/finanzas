@@ -10,6 +10,7 @@ import { checkStatement } from '../import/statement.js';
 import { readDate, tidy } from '../import/values.js';
 import { balanceAfter, countsOn, importChanges } from '../usecases/importing.js';
 import { periodOf } from '../domain/periods.js';
+import { canSpend } from '../usecases/misplaced.js';
 import { beginAt, modelAfter, startChoices, startingAt } from '../usecases/starting.js';
 
 const PAGE = 60, ACCEPT = '.pdf,.csv,.txt,.xlsx,application/pdf,text/csv,text/plain,text/comma-separated-values,application/csv,application/vnd.ms-excel,application/octet-stream,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -24,10 +25,10 @@ export function startImport(s, file, read) {
   const imp = { name: file.name, ...read, step: read.statement ? 'review' : 'columns', accountId: '', investmentId: '', choices: new Map(), start: notMoved(), sure: false, sent: null, show: {} }; if (read.statement) chooseAccount(s, imp); return imp;
 }
 export function chooseAccount(s, imp) {
-  const { statement: st, sign } = imp, active = s.accounts.filter(a => a.status === 'active'), saved = savedFormats(s.model), valid = id => active.some(a => a.id === id) ? id : '', same = saved.filter(p => p.sign === sign && valid(p.accountId));
+  const { statement: st, sign } = imp, active = s.accounts.filter(a => a.status === 'active' && canSpend(a)), saved = savedFormats(s.model), valid = id => active.some(a => a.id === id) ? id : '', same = saved.filter(p => p.sign === sign && valid(p.accountId));
   const known = new Map(); for (const t of s.model.data.transactions) if (t.status === 'posted') known.set(`${t.accountId} ${t.bankDate} ${t.amount}`, true);
   const hits = active.map(a => [a.id, st.rows.filter(r => known.has(`${a.id} ${r.date} ${r.amount}`)).length]).sort((a, b) => b[1] - a[1])[0], byIban = st.iban && saved.find(p => p.iban === st.iban && valid(p.accountId)), single = [...new Set(same.map(p => p.accountId))];
-  const cash = active.filter(a => a.type !== 'investment' && a.type !== 'cash');
+  const cash = active.filter(a => a.type !== 'cash');
   imp.accountId = byIban?.accountId ?? (hits?.[1] > 1 ? hits[0] : !st.iban && single.length === 1 ? single[0] : cash.length === 1 ? cash[0].id : ''); chooseInvestment(s, imp);
 }
 export function chooseInvestment(s, imp) { const before = savedFormats(s.model).find(p => p.accountId === imp.accountId && p.investmentId)?.investmentId, list = s.accounts.filter(a => a.status === 'active' && a.type === 'investment'); imp.investmentId = list.some(a => a.id === before) ? before : list.length === 1 ? list[0].id : ''; }
@@ -56,7 +57,7 @@ const filePicker = (label, cls) => html`<label class="btn ${cls} file">${label}<
 function pick(s) {
   const done = s.model.data.importBatches.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), names = new Map(s.model.data.importProfiles.map(p => [p.id, s.accounts.find(a => a.id === p.accountId)?.name]));
   return html`${top('Importar', 'Extractos de vuestros bancos')}<div class="sheet">${s.notices}<section><p>Elige el PDF mensual, un CSV o un Excel del banco. Se lee en este dispositivo y no se envía a ningún sitio. Verás cada movimiento antes de guardar nada.</p>
-    ${s.busyFile ? html`<p class="lead" role="status">${s.busyFile}</p>` : s.accounts.some(a => a.status === 'active') ? html`<p class="lead">${filePicker('Elegir archivo', 'main')}</p>` : html`<p class="empty">Añade antes la cuenta a la que pertenece el extracto.</p>${button('Añadir cuenta', 'account', {}, 'btn main')}`}
+    ${s.busyFile ? html`<p class="lead" role="status">${s.busyFile}</p>` : s.accounts.some(a => a.status === 'active' && canSpend(a)) ? html`<p class="lead">${filePicker('Elegir archivo', 'main')}</p>` : html`<p class="empty">Añade antes la cuenta a la que pertenece el extracto.</p>${button('Añadir cuenta', 'account', {}, 'btn main')}`}
     ${s.fileError && html`<p class="neg" role="alert">${s.fileError}</p>`}</section>
     <section class="after"><h2>Cuál conviene</h2><p class="dim lead">Para ponerte al día, el CSV: trae las fechas que elijas. Para cerrar el mes, el PDF: trae el saldo y así se comprueba que no falta nada. Puedes importar los dos; lo repetido no se duplica.</p></section>
     ${done.length > 0 && html`<section class="after"><h2>Importaciones anteriores</h2><ul class="rows">${done.slice(0, 12).map(b => html`<li class="two"><div><p>${b.fileName || 'Archivo'}</p><p class="dim">${formatDate(b.importedAt)}${names.get(b.profileId) ? `, ${names.get(b.profileId)}` : ''}, ${moves(b.accepted)}</p></div>${s.canEdit && button('Deshacer', 'undo-import', { id: b.id, aria: `Deshacer la importación de ${b.fileName}` }, 'link')}</li>`)}</ul></section>`}</div>`;
@@ -122,8 +123,8 @@ function history(s, early) {
       ${others.length > 0 && html`<li><p>${others.map(a => `«${a.name}»`).join(', ')} ${others.length === 1 ? 'empieza' : 'empiezan'} más tarde. Para que los meses anteriores estén completos, trae también ${others.length === 1 ? 'su historial' : 'sus historiales'} desde el mismo día.</p></li>`}</ul>`}`}</section>`;
 }
 function review(s) {
-  const { imp } = s, st = imp.statement, check = checkStatement(st), active = s.accounts.filter(a => a.status === 'active' || a.id === imp.accountId).map(a => [a.id, a.name]), invests = st.rows.some(r => r.invest), sheet = s.accounts.filter(a => a.status === 'active' && a.type === 'investment' && a.id !== imp.accountId).map(a => [a.id, a.name]);
-  const head = html`${top('Importar', imp.name)}<div class="sheet">${s.notices}<section class="impto"><p class="lead">${moves(st.rows.length)}${st.from ? `, del ${formatDate(st.from)} al ${formatDate(st.to)}` : ''}</p><label>¿De qué cuenta es?<select id="import-account">${options([...(imp.accountId ? [] : [['', 'Elige la cuenta']]), ...active], imp.accountId)}</select></label>
+  const { imp } = s, st = imp.statement, check = checkStatement(st), active = s.accounts.filter(a => canSpend(a) && (a.status === 'active' || a.id === imp.accountId)).map(a => [a.id, a.name]), invests = st.rows.some(r => r.invest), sheet = s.accounts.filter(a => a.status === 'active' && a.type === 'investment' && a.id !== imp.accountId).map(a => [a.id, a.name]);
+  const head = html`${top('Importar', imp.name)}<div class="sheet">${s.notices}<section class="impto"><p class="lead">${moves(st.rows.length)}${st.from ? `, del ${formatDate(st.from)} al ${formatDate(st.to)}` : ''}</p><label>¿De qué cuenta es?<select id="import-account">${options([...(imp.accountId ? [] : [['', 'Elige la cuenta']]), ...active], imp.accountId)}</select></label>${!imp.accountId && s.accounts.some(a => !canSpend(a)) && html`<p class="dim">Las de inversión no salen: su dinero llega como traspaso desde la del banco.</p>`}
     ${invests && imp.accountId && html`<label>Las compras de valores van a<select id="import-invest">${options([...(imp.investmentId ? [] : [['', sheet.length ? 'Elige la cuenta' : 'No hay ninguna cuenta de inversión']]), ...sheet], imp.investmentId)}</select></label>${!sheet.length && html`<p class="dim">Crea una de tipo «Inversión» en Cuentas y vuelve aquí. ${button('Añadir cuenta', 'account', {}, 'link')}</p>`}`}</section>`;
   if (!imp.accountId) return html`${head}<p class="lead">${button('Cancelar', 'import-cancel')}</p></div>`;
   const { plan } = replan(s, imp), of = (...states) => plan.rows.filter(r => states.includes(r.state)).reverse(), fresh = of('new'), doubtful = fresh.filter(r => r.problem || r.row.doubt || r.moved), rest = fresh.filter(r => !doubtful.includes(r)), unsorted = rest.filter(r => imp.unsorted.has(r.n)), vague = rest.filter(r => !imp.unsorted.has(r.n) && imp.vague.has(r.n)), sorted = rest.filter(r => !imp.unsorted.has(r.n) && !imp.vague.has(r.n)), linked = of('join', 'expected', 'pair'), known = of('known'), early = of('skip').filter(r => r.early), skipped = of('skip').filter(r => !r.early), gap = imp.after === null ? 0 : imp.after - st.closing, short = st.possible;

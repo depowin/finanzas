@@ -1,0 +1,50 @@
+// Las cifras del mes se pueden abrir: lo que se enseña suma exactamente la cifra. Y los gastos nunca salen de una cuenta de inversión. Todo inventado.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { breakdown } from '../src/domain/breakdown.js';
+import { saveMovement } from '../src/usecases/movements.js'; import { saveBudget, saveRule } from '../src/usecases/planning.js'; import { contribute, release, saveReserve, useSavings } from '../src/usecases/reserves.js'; import { closePeriod } from '../src/usecases/closing.js'; import { saveCategory } from '../src/usecases/categories.js'; import { importChanges } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { canSpend, misplaced, moveExpenses } from '../src/usecases/misplaced.js'; import { modelAfter } from '../src/usecases/starting.js';
+
+const eur = c => c * 100, sum = list => list.reduce((a, x) => a + x.amount, 0);
+async function family(today = '2027-03-17', opening = '2027-02-01') {
+  const p = new MemoryProvider({ author: 'alba@example.com' }); await p.seed(); let day = today;
+  const h = { p, at: d => { day = d; }, get model() { return buildModel(readData(p), day); }, do: c => p.commit(c), cat: n => p.list('Categories').find(c => c.name === n).id, one: n => p.getTransactions().find(t => t.description === n), acc: n => p.getAccounts().find(a => a.name === n).id };
+  for (const [name, type, openingBalance] of [['Común', 'bank', eur(3000)], ['Otra', 'bank', eur(500)], ['Fondo', 'investment', eur(2000)]]) await p.save('Accounts', { name, type, openingBalance, openingDate: opening, currency: 'EUR', liquid: type === 'bank', status: 'active' });
+  h.add = (type, description, amount, date, category, more = {}) => h.do(saveMovement(h.model, { type, amount, accountId: h.acc('Común'), date, budgetDate: date, posted: true, description, categoryId: category && h.cat(category), ...more }));
+  return h;
+}
+/** Un mes con un poco de todo. */
+async function busy() {
+  const h = await family(), id = newId(); await h.do(saveCategory(h.model, { id: newId(), name: 'Cine', kind: 'expense', parentId: h.cat('Ocio') })); await h.do(saveReserve(h.model, { id, name: 'Taller', targetAmount: null, targetDate: null, monthlyAmount: null, status: 'active' })); h.jar = id;
+  await h.add('income', 'Paga', eur(1800), '2027-03-02', 'Sueldo'); await h.add('income', 'De abril', eur(700), '2027-03-10', 'Sueldo', { budgetDate: '2027-04-01' }); await h.add('expense', 'Compra', eur(90), '2027-03-04', 'Supermercado'); await h.add('expense', 'Entradas', eur(30), '2027-03-05', 'Cine'); await h.add('expense', 'Devuelto', eur(10), '2027-03-06', 'Ocio', { refund: true }); await h.add('expense', 'Sin nombre', eur(7), '2027-03-06', null);
+  await h.do(contribute(h.model, { reserveId: id, amount: eur(200), source: 'period' })); await h.do(contribute(h.model, { reserveId: id, amount: eur(100), source: 'savings' })); await h.do(release(h.model, { reserveId: id, amount: eur(20), source: 'period' })); await h.do(useSavings(h.model, eur(50)));
+  await h.add('expense', 'Ruedas', eur(400), '2027-03-12', 'Transporte', { reserveId: id }); await h.do(contribute(h.model, { reserveId: id, amount: eur(60), source: 'period' })); await h.add('expense', 'Revisión', eur(150), '2027-03-25', 'Transporte', { posted: false, reserveId: id });
+  await h.do(saveRule(h.model, 'expense', { id: newId(), name: 'Alquiler', amount: eur(800), frequency: 'monthly', next: '2027-03-28', endDate: null, accountId: h.acc('Común'), categoryId: h.cat('Vivienda'), reserveId: null })); await h.do(saveRule(h.model, 'income', { id: newId(), name: 'Ayuda', amount: eur(250), frequency: 'monthly', next: '2027-03-18', endDate: null, accountId: h.acc('Común'), categoryId: h.cat('Ayudas'), userId: null }));
+  for (const [n, a] of [['Ocio', 100], ['Transporte', 300]]) await h.do(saveBudget(h.model, { categoryId: h.cat(n), amount: eur(a), index: h.model.current }));
+  await h.p.save('Transactions', { accountId: h.acc('Común'), bankDate: '2027-03-09', budgetDate: '2027-03-09', description: 'Ajuste al saldo real', amount: -eur(3), type: 'adjustment', status: 'posted' }); await h.p.save('Transactions', { accountId: h.acc('Fondo'), bankDate: '2027-03-09', budgetDate: '2027-03-09', description: 'Cambio de valor', amount: eur(40), type: 'adjustment', status: 'posted' });
+  return h;
+}
+test('cada cifra del mes es la suma de lo que se enseña al abrirla', async () => {
+  const h = await busy(), m = h.model, i = m.current, r = m.result(i), jar = r.reserves[0], leisure = h.cat('Ocio'), car = h.cat('Transporte'), of = (k, id) => breakdown(m, i, k, id); assert.ok(r.ok);
+  const all = { income: r.income, expense: r.expense, adjusted: r.adjustments - r.kept, kept: r.kept, due: r.committed, expected: r.expected, apart: r.resFromPeriod, 'apart-savings': r.resFromSavings, used: r.resUsed, savings: r.savingsTransfer, shift: r.shift };
+  for (const [key, figure] of Object.entries(all)) { const x = of(key); assert.ok(figure, `${key} tiene algo que comprobar`); assert.deepEqual([x.total, sum(x.rows), x.exact], [figure, figure, true], key); }
+  for (const [key, id, figure] of [['jar-in', jar.id, jar.added], ['jar-out', jar.id, jar.used], ['spent', leisure, eur(20)], ['spent', car, eur(120)], ['wait', car, eur(90)], ['category', leisure, eur(20)], ['category', null, eur(7)]]) { const x = of(key, id); assert.deepEqual([x.total, sum(x.rows), x.exact], [figure, figure, true], key); }
+  assert.deepEqual(of('income').rows.map(x => x.t.description), ['Paga']); assert.deepEqual(of('shift').rows.map(x => x.t.description), ['De abril']); assert.deepEqual(of('spent', leisure).rows.map(x => [x.t.description, x.amount]), [['Devuelto', -eur(10)], ['Entradas', eur(30)]]);
+});
+test('en un mes cerrado se dice si la cifra guardada ya no coincide', async () => {
+  const h = await family('2027-03-17'); await h.add('expense', 'De febrero', eur(25), '2027-02-10', 'Ocio'); await closePeriod(h.p, h.model, 0); assert.equal(breakdown(h.model, 0, 'expense').exact, true);
+  const t = h.one('De febrero'); await h.p.save('Transactions', { ...t, amount: -eur(26) }); const x = breakdown(h.model, 0, 'expense'); assert.deepEqual([x.total, x.exact], [eur(25), false]);
+});
+test('un gasto no se puede guardar en una cuenta de inversión; un ingreso y un traspaso, sí', async () => {
+  const h = await family(), fund = h.acc('Fondo'), no = /«Fondo» es una cuenta de inversión/; assert.deepEqual(h.model.accounts.map(canSpend), [true, true, false]);
+  await assert.rejects(async () => h.add('expense', 'Compra', eur(5), '2027-03-04', 'Ocio', { accountId: fund }), no); await assert.rejects(async () => h.add('expense', 'Vuelta', eur(5), '2027-03-04', 'Ocio', { accountId: fund, refund: true }), no);
+  assert.throws(() => saveRule(h.model, 'expense', { id: newId(), name: 'Cuota', amount: eur(5), frequency: 'monthly', next: '2027-03-28', endDate: null, accountId: fund, categoryId: null, reserveId: null }), no);
+  const statement = { from: '2027-03-01', to: '2027-03-09', opening: null, closing: null, iban: null, unread: [], rows: [{ n: 0, date: '2027-03-05', payee: 'Café Ejemplo', text: '', amount: -eur(4), kind: '', iban: null, balance: null }] }; assert.throws(() => importChanges(h.model, planImport(h.model, { statement, accountId: fund })), no);
+  await h.add('income', 'Dividendo', eur(5), '2027-03-04', 'Intereses', { accountId: fund }); await h.do(saveMovement(h.model, { type: 'transfer', amount: eur(100), accountId: h.acc('Común'), toAccountId: fund, date: '2027-03-05', budgetDate: '2027-03-05', posted: true })); assert.equal(misplaced(h.model).list.length, 0); assert.ok(h.model.result(h.model.current).ok);
+});
+test('los que ya estaban se enseñan y pasan a la cuenta elegida, sin cambiar nada más', async () => {
+  const h = await family(), fund = h.acc('Fondo'), put = (description, amount, date, more = {}) => h.p.save('Transactions', { accountId: fund, bankDate: date, budgetDate: date, description, amount, type: 'expense', status: 'posted', categoryId: h.cat('Ocio'), ...more });
+  await put('Café', -eur(4), '2027-03-05'); await put('Repetido', -eur(9), '2027-03-06'); await put('De febrero', -eur(8), '2027-02-06'); await h.add('expense', 'Repetido', eur(9), '2027-03-07', 'Ocio'); await h.p.save('RecurringExpenses', { name: 'Cuota', amount: eur(5), frequency: 'monthly', nextDate: '2027-03-28', startDate: '2027-03-28', accountId: fund }); await closePeriod(h.p, h.model, 0);
+  await h.p.save('ImportProfiles', { name: 'CSV', accountId: h.acc('Otra'), format: 'csv', settings: JSON.stringify({ investmentId: fund }) }); const { list, rules, closed, usual } = misplaced(h.model); assert.deepEqual(list.map(x => [x.t.description, x.twin?.description ?? null]), [['Repetido', 'Repetido'], ['Café', null]]); assert.deepEqual([rules.map(r => r.name), closed, usual], [['Cuota'], 1, h.acc('Otra')]);
+  const before = h.model.result(h.model.current), ids = [h.one('Café').id, rules[0].id], changes = moveExpenses(h.model, ids, h.acc('Otra')), after = modelAfter(h.model, changes); assert.deepEqual(after.accounts.map(a => a.balance - h.model.accounts.find(x => x.id === a.id).balance), [0, -eur(4), eur(4)]);
+  await h.do(changes); const now = h.model.result(h.model.current); assert.deepEqual([now.expense, now.available, now.total], [before.expense, before.available, before.total]); assert.deepEqual([h.one('Café').accountId, h.one('Café').categoryId, misplaced(h.model).rules], [h.acc('Otra'), h.cat('Ocio'), []]);
+  assert.throws(() => moveExpenses(h.model, ids, fund), /cuenta de inversión/); assert.throws(() => moveExpenses(h.model, ids, ''), /Elige la cuenta/); const late = h.p.get('Accounts', h.acc('Otra')); const m = h.model; m.data.accounts = m.data.accounts.map(a => a.id === late.id ? { ...a, openingDate: '2027-03-10' } : a); assert.throws(() => moveExpenses(m, [list[0].t.id], late.id), /empieza el 10.03.2027/);
+});

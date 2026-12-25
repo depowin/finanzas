@@ -32,6 +32,7 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
   - Si el mes no tiene el sueldo con el que empezó, la app lo busca primero entre los ingresos ya guardados de esos días que no figuran como sueldo y pregunta cuál es. El elegido recibe la categoría y cuenta para el mes; lo que falte por clasificar de quien lo paga recibe la misma. Si el importe ya está guardado, no deja anotarlo otra vez.
   - Solo si no está y las cuentas empiezan con el mes, ese sueldo va dentro del saldo inicial. La app propone sacarlo de ahí: la cuenta empieza el día en que entró, con ese importe menos, y se anota el ingreso. El saldo de hoy no cambia.
 - **Transferencia entre cuentas propias:** dos filas con el mismo `transferId`. Nunca es ingreso ni gasto. Si solo ha llegado una parte, el resto aparece «en camino».
+- **Cuentas de inversión:** un gasto, o su devolución, nunca se anota en una. No se ofrece como cuenta de un gasto, de un gasto fijo ni de un extracto, y los casos de uso lo rechazan. El dinero invertido entra y sale como transferencia y lo que sube o baja es un ajuste. Los gastos que ya estuvieran en una se avisan y se pasan a la cuenta del banco que diga la persona, sin cambiar fecha, importe ni categoría.
 - **Un gasto y un ingreso que eran el mismo dinero:** se unen en una transferencia desde el propio movimiento («Entre cuentas») o al revisar las parejas que propone la app. Se conservan las dos filas con su cuenta, fecha e importe, así que ningún saldo cambia; pierden la categoría y, si lo pagaba una reserva, el dinero vuelve a ella.
   - Se proponen si tienen el mismo importe en dos cuentas y 5 días o menos de diferencia, desde 10 € o si su texto indica que es un traspaso. Nada se une sin marcarlo. Lo descartado no se vuelve a proponer (`Config`, clave `separados:<id>:<id>`).
   - Si la otra parte no está anotada, se añade en la otra cuenta. Si esa cuenta empezó después, su saldo inicial ya lo cuenta: un movimiento importado queda como ajuste, sin tocar la otra cuenta.
@@ -75,6 +76,7 @@ Límite mensual por categoría o subcategoría, con excepciones para un periodo 
 - Se cierran en orden y solo cuando el periodo ha terminado.
 - El cierre guarda una copia de los importes, no fórmulas. Cambiar después un presupuesto o una previsión no lo altera.
 - **Saldo final = saldo inicial + ahorro generado + ajustes + variación del desfase.**
+- **Cada cifra se puede abrir:** `domain/breakdown.js` devuelve los movimientos o apuntes de reservas que la suman, con la parte que cuenta de cada uno. En un mes cerrado se enseña la cifra guardada y se avisa si ya no coincide.
 - Un periodo cerrado no admite altas, cambios ni borrados. Un movimiento que llega tarde se asigna al periodo abierto, o se reabre el cerrado con un motivo. El cierre anterior queda en el historial.
 - Una huella SHA-256 detecta cambios accidentales en la hoja. No impide uno deliberado: quien puede editar la hoja puede editarla entera.
 

@@ -7,6 +7,7 @@ import { plain } from '../import/values.js';
 import { realPayee } from '../import/classify.js';
 import { budgetDateFor, reserveBalance } from './movements.js';
 import { leftAlone } from './transfers.js';
+import { assertSpends } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
 
@@ -43,6 +44,7 @@ export function importChanges(model, plan, { fileName = '', profile = null, begi
       else changes.push(change('Transactions', { ...leg, id: newId(), accountId: ref, amount: -row.amount, importBatchId: null }));
     } else changes.push(change('Transactions', { ...fresh, id: newId(), type: mode === 'r' ? 'expense' : row.amount < 0 ? 'expense' : 'income', categoryId: category }));
   }
+  if (changes.some(c => c.table === 'Transactions' && c.record.type === 'expense' && c.record.accountId === account.id)) assertSpends(model, account.id);
   const result = balanceAfter(model, account, changes, statement.to);
   if (statement.closing !== null && result === statement.closing) changes.push(change('BalanceChecks', { accountId: account.id, date: statement.to, balance: statement.closing }));
   return { changes, batchId, count: rows.length };

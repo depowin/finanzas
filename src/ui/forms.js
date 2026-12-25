@@ -1,13 +1,13 @@
 // Formularios. Cada uno tiene open(s, datos) → contenido, y save(s, campos, inicial) → { changes, message } con la operación ya comprobada.
 import { html, render } from './html.js';
-import { spendingTree } from './categories.js';
 import { categoryField } from './picker.js';
 import { FREQUENCY } from './plan.js';
 import { button, money, movementRow, PERIOD, sums } from './common.js';
-import { icon, jar } from './drawings.js';
+import { icon, jar, look } from './drawings.js';
 import { canListen } from './voice.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { addDays, formatDate, shortDate } from '../domain/dates.js';
+import { breakdown } from '../domain/breakdown.js';
 import { periodOf } from '../domain/periods.js';
 import { snapshot } from '../domain/closing.js';
 import { AppError } from '../data/errors.js';
@@ -22,6 +22,7 @@ import { nextToClose, reopenPeriod } from '../usecases/closing.js';
 import { saveCategoryRule } from '../usecases/importing.js';
 import { dayOf, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
 import { addFirstSalary, alike, chooseFirstSalary, salaryCategories } from '../usecases/first-salary.js';
+import { canSpend, moveExpenses } from '../usecases/misplaced.js';
 import { modelAfter } from '../usecases/starting.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
@@ -36,9 +37,11 @@ const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); 
 const text = (f, name) => String(f.get(name) ?? '').trim();
 const chosen = f => { const id = f.get('categoryId'); if (!id) throw new AppError('Elige una categoría.', { at: 'categoryId' }); return id; };
 const active = s => s.accounts.filter(a => a.status === 'active');
-/** Cuenta propuesta: la última usada o la primera bancaria. */
-const usual = s => active(s).find(a => a.id === s.lastAccount)?.id ?? active(s).find(a => a.type === 'bank')?.id ?? active(s)[0]?.id;
+/** Cuenta propuesta: la última usada o la primera bancaria, nunca una de inversión si hay otra. */
+export const usual = s => { const list = active(s).filter(canSpend); return (list.find(a => a.id === s.lastAccount) ?? list.find(a => a.type === 'bank') ?? list[0] ?? active(s)[0])?.id; };
 const keep = (s, id) => s.accounts.filter(a => a.status === 'active' || a.id === id);
+/** Cuentas que se ofrecen según el tipo. Un gasto no sale de una de inversión: si estaba en una, hay que elegir otra. */
+export function accountsFor(s, type, current) { const list = keep(s, current), ok = type === 'expense' ? list.filter(canSpend) : list; return [...(!ok.length || (current && !ok.some(a => a.id === current)) ? [['', 'Elige la cuenta']] : []), ...named(ok)]; }
 export const periodChoices = (s, date, also = '') => { const { model } = s, own = periodOf(model.calendar, date), open = [...model.periods.filter(p => !p.closed), model.next].filter(p => p !== own); const near = open.sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(date)) - Math.abs(Date.parse(b.from) - Date.parse(date))).slice(0, 3); if (also && !near.some(p => p.from === also)) near.push(periodOf(model.calendar, also)); near.sort((a, b) => a.from.localeCompare(b.from)); return [['', own ? `${own.name} ${own.label}, el de su fecha` : 'El de su fecha'], ...near.map(p => [p.from, `${p.name} ${p.label}`])]; };
 /** Mes para el que cuenta por sí solo lo que hay en el formulario: el siguiente si es un sueldo de final de mes; si no, vacío, el de su fecha. */
 export function ownPeriod(s, now) { const date = now.get('date'), type = now.get('type'); if (!date || !type) return ''; const counts = s.model.salaries.dateFor({ type, categoryId: now.get('categoryId') || null, description: text(now, 'description') }, date); return counts === date ? '' : counts; }
@@ -79,6 +82,11 @@ const others = x => x.later.length > 0 && html`<p class="note-line">${x.later.le
 /** Los marcados como sueldo: identificador → categoría, vacía si no hay ninguna de sueldo. */
 const pickedPays = (f, ids) => new Map(ids.map(id => [id, f.get(`pay-${id}`)]).filter(([, v]) => v).map(([id, v]) => [id, v === 'yes' ? '' : v]));
 
+/** Nombre de cada cifra del mes, y las que cuentan solo una parte del movimiento cuando el resto lo paga una reserva. */
+const cat = (s, id) => s.label(id) ?? 'Sin categoría', jarName = (s, id) => s.model.data.reserves.find(r => r.id === id)?.name;
+const FIGURES = { income: 'Ingresos', expense: 'Gastos', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y dinero que ya teníais', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
+const PARTIAL = new Set(['due', 'used', 'jar-out', 'spent', 'wait']);
+
 /** Lo escrito en el formulario, como una fila del banco, para proponerle categoría. */
 export const movementText = (f, t) => ({ payee: text(f, 'description'), text: [text(f, 'merchant'), text(f, 'notes')].filter(Boolean).join(' '), kind: '', amount: t?.amount ?? (f.get('type') === 'income' ? 1 : -1) });
 
@@ -93,11 +101,12 @@ export const FORMS = {
         ${fixed ? !split && html`<p class="dim">Este ajuste viene de comprobar el saldo de la cuenta. Puedes borrarlo si no era correcto.</p>` : html`<div class="seg kinds" role="group" aria-label="Tipo">${[['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Entre cuentas']].map(([k, n]) => html`<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''} ${(virtual || t) && k !== type && !(turn && k === 'transfer') ? 'disabled' : ''}>${n}</label>`)}</div>
         <div class="pair" ${only}>${amountField('Importe (€)', 'amount', t ? Math.abs(t.amount) : null)}${field('Fecha', 'date', html`type="date" required value="${date}"`)}</div>
         ${turn && otherSide(s, t)}
+        ${t && type === 'expense' && !canSpend(s.accounts.find(a => a.id === from)) && html`<p class="note-line" data-for="expense">Está en «${s.accounts.find(a => a.id === from).name}», que es de inversión. Elige abajo de qué cuenta del banco salió. Si es dinero invertido, elige «Entre cuentas».</p>`}
         ${field('Descripción', 'description', html`maxlength="120" value="${t?.description ?? ''}"`)}
         ${categoryField(s, t?.categoryId, { only: 'expense income' })}
         <p class="dim full" id="period-hint" role="status" hidden></p>
         ${others > 0 && html`<label class="check" data-twins="${t.categoryId ?? ''}" hidden><input type="checkbox" name="twins" ${t.categoryId ? '' : 'checked'}> ${t.categoryId ? 'Cambiar' : 'Ponerla'} también ${others === 1 ? 'el otro movimiento' : `los otros ${others} movimientos`} de «${t.merchant || t.description}»</label>`}
-        <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId">${options(named(keep(s, from)), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(named(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
+        <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId" required>${options(accountsFor(s, type, from), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(named(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
         ${check('posted', 'Ya está hecho en el banco', virtual || (!planned && (!t || t.status === 'posted')), only)}
         <details ${only} ${t && !virtual && (t.notes || t.merchant || refund || s.uses.has(t.id)) || (shift && !byItself) || (virtual && t.reserveId) ? 'open' : ''}><summary>Más opciones</summary><div class="more">
           <label>Cuenta para<select name="period">${options(choices, shift)}</select></label>
@@ -124,6 +133,18 @@ export const FORMS = {
       if (!chosen && ownPeriod(s, f) && !(old && old.budgetDate === date)) changes.push(...keepInMonth(s.model, changes[0].record.id));
       return { changes, message: same.length ? `Movimiento guardado y categoría cambiada en ${same.length} más` : 'Movimiento guardado', pour: true, account: input.accountId };
     }
+  },
+  /** Gastos que se guardaron en una cuenta de inversión. Se pasan a la del banco de la que salieron, solo los marcados. */
+  misplaced: {
+    open(s) {
+      const { list, rules, closed, usual: from } = s.misplaced, name = id => s.accounts.find(a => a.id === id)?.name, banks = named(active(s).filter(canSpend)), shut = closed > 0 && html`<p class="note-line">${closed === 1 ? 'Hay otro en un mes cerrado' : `Hay otros ${closed} en meses cerrados`}. Para pasar${closed === 1 ? 'lo' : 'los'}, reabre antes el mes en Informes.</p>`;
+      if (!list.length && !rules.length) return html`<h2 id="dlg-t">Gastos en inversión</h2><p>Ningún gasto está en una cuenta de inversión.</p>${shut}<div class="acts">${button('Cerrar', 'close')}</div>`;
+      const item = (id, title, note, amount, on, more) => html`<li class="imp"><label class="check"><input type="checkbox" name="wrong" value="${id}" ${on ? 'checked' : ''}><span class="what"><span>${title}</span><small class="dim">${note}</small></span></label>${money(amount)}${more}</li>`;
+      return form('Gastos en inversión', html`<p>Un gasto sale siempre de una cuenta del banco. Los que marques pasan a la cuenta que elijas, con su fecha, su importe y su categoría.</p>${banks.length ? select('Salieron de', 'accountId', from || banks.length === 1 ? banks : [['', 'Elige la cuenta'], ...banks], from) : html`<p class="note-line">Añade antes la cuenta del banco de la que salieron.</p>`}<p class="effect" role="status" id="move-effect"></p>
+        <ul class="rows">${list.map(({ t, twin }) => item(t.id, t.description, `${formatDate(t.bankDate || t.expectedDate || t.budgetDate)}, ${s.label(t.categoryId) ?? 'sin categoría'}, en «${name(t.accountId)}»`, t.amount, !twin, html`<p class="linked">${twin && `En «${name(twin.accountId)}» ya hay uno igual, «${twin.description}», del ${formatDate(twin.bankDate || twin.expectedDate || twin.budgetDate)}. Si es el mismo, borra este. `}${button('Abrir', 'movement', { id: t.id, aria: `Abrir ${t.description}` }, 'link')}</p>`))}${rules.map(r => item(r.id, r.name, `Gasto fijo, ${FREQUENCY[r.frequency].toLowerCase()}, en «${name(r.accountId)}»`, -r.amount, true, ''))}</ul>${shut}<p class="dim">Si alguno es dinero invertido y no un gasto, ábrelo y elige «Entre cuentas».</p>`, 'Guardar', list.length + rules.length > 3 && button('Marcar todos', 'pick-all'));
+    },
+    draft: () => ({}),
+    save(s, f) { const ids = f.getAll('wrong'); if (!ids.length) throw new AppError('Marca los gastos que quieres pasar.'); return { changes: moveExpenses(s.model, ids, f.get('accountId')), message: ids.length === 1 ? '1 gasto cambiado de cuenta' : `${ids.length} gastos cambiados de cuenta` }; }
   },
   /** Gastos e ingresos ya guardados que parecen el mismo dinero en dos cuentas. Nada cambia hasta marcar y guardar. */
   'own-pairs': {
@@ -160,18 +181,19 @@ export const FORMS = {
   rule: {
     open(s, { kind, rule: r }) {
       const income = kind === 'income', next = r ? nextDate(s.model, kind, r) ?? s.model.today : s.model.today, reserves = s.model.data.reserves.filter(x => x.status === 'active' || x.id === r?.reserveId);
-      return form(r ? `Editar ${income ? 'ingreso' : 'gasto'} fijo` : income ? 'Añadir ingreso fijo' : 'Añadir gasto fijo', html`${field('Concepto', 'name', html`maxlength="80" required placeholder="${income ? 'Sueldo' : 'Alquiler'}" value="${r?.name ?? ''}"`)}<div class="pair">${amountField('Importe (€)', 'amount', r?.amount)}${select('Se repite', 'frequency', Object.entries(FREQUENCY), r?.frequency ?? 'monthly')}</div><div class="pair">${field(income ? 'Próximo cobro' : 'Próximo pago', 'next', html`type="date" required value="${next}"`)}${field('Última fecha (opcional)', 'endDate', html`type="date" value="${r?.endDate ?? ''}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, r?.accountId)), r?.accountId ?? usual(s))}${categoryField(s, r ? r.categoryId : income ? roots(s, kind).find(c => c.name === 'Sueldo')?.id : null)}${income && html`<p class="dim full" id="rule-hint" role="status"></p>`}${income ? select('Persona', 'userId', [['', 'De la familia'], ...named(s.users)], r?.userId) : reserves.length > 0 && select('Se paga con la reserva', 'reserveId', [['', 'Ninguna'], ...named(reserves)], r?.reserveId)}<p class="dim">Cambiar el importe afecta a lo que está por venir. Lo ya anotado no cambia.</p>`, 'Guardar', r && button('Dejar de repetir', 'end-rule', { id: r.id, kind }, 'btn neg'));
+      return form(r ? `Editar ${income ? 'ingreso' : 'gasto'} fijo` : income ? 'Añadir ingreso fijo' : 'Añadir gasto fijo', html`${field('Concepto', 'name', html`maxlength="80" required placeholder="${income ? 'Sueldo' : 'Alquiler'}" value="${r?.name ?? ''}"`)}<div class="pair">${amountField('Importe (€)', 'amount', r?.amount)}${select('Se repite', 'frequency', Object.entries(FREQUENCY), r?.frequency ?? 'monthly')}</div><div class="pair">${field(income ? 'Próximo cobro' : 'Próximo pago', 'next', html`type="date" required value="${next}"`)}${field('Última fecha (opcional)', 'endDate', html`type="date" value="${r?.endDate ?? ''}"`)}</div>${select('Cuenta', 'accountId', accountsFor(s, kind, r?.accountId), r?.accountId ?? usual(s))}${categoryField(s, r ? r.categoryId : income ? roots(s, kind).find(c => c.name === 'Sueldo')?.id : null)}${income && html`<p class="dim full" id="rule-hint" role="status"></p>`}${income ? select('Persona', 'userId', [['', 'De la familia'], ...named(s.users)], r?.userId) : reserves.length > 0 && select('Se paga con la reserva', 'reserveId', [['', 'Ninguna'], ...named(reserves)], r?.reserveId)}<p class="dim">Cambiar el importe afecta a lo que está por venir. Lo ya anotado no cambia.</p>`, 'Guardar', r && button('Dejar de repetir', 'end-rule', { id: r.id, kind }, 'btn neg'));
     },
     pick: (s, f, { kind }) => ({ kind, title: text(f, 'name') || 'Elige una categoría', row: text(f, 'name') && { payee: text(f, 'name'), text: '', kind: '', amount: kind === 'income' ? 1 : -1 } }),
     draft: (s, { kind, rule: r }) => ({ kind, ...(r ? { id: r.id, version: r.version } : { id: newId() }) }),
     save: (s, f, { kind, ...d }) => ({ changes: saveRule(s.model, kind, { ...d, name: text(f, 'name'), amount: cents(f, 'amount'), frequency: f.get('frequency'), next: f.get('next'), endDate: f.get('endDate') || null, accountId: f.get('accountId'), categoryId: f.get('categoryId') || null, ...(kind === 'income' ? { userId: f.get('userId') || null } : { reserveId: f.get('reserveId') || null }) }), message: kind === 'income' ? 'Ingreso fijo guardado' : 'Gasto fijo guardado' })
   },
-  /** Lo que suma la cifra de ingresos o de gastos de un mes, o el gasto de una categoría. Al tocar uno se abre para verlo o cambiarlo. */
+  /** Lo que suma una cifra del mes. Al tocar un movimiento se abre para verlo o cambiarlo. */
   'month-moves': {
-    open(s, { type, index, category }) {
-      const p = s.model.periods[index], r = s.model.result(index), only = category !== undefined, total = only ? spendingTree(s, r.spending).find(x => x.id === category)?.amount ?? 0 : type === 'income' ? r.income : r.expense, list = s.movements(index).filter(t => t.type === type && t.status === 'posted' && (!only || s.tree.root(t.categoryId) === category)).sort((a, b) => b.bankDate.localeCompare(a.bankDate) || b.updatedAt.localeCompare(a.updatedAt)), found = list.reduce((n, t) => n + (type === 'income' ? t.amount : -t.amount), 0), name = only ? s.category(category)?.name ?? 'Gastos sin categoría' : type === 'income' ? 'Ingresos' : 'Gastos';
-      return html`<h2 id="dlg-t">${name}${only ? ',' : ' de'} ${PERIOD(p)}</h2><p class="total listed"><span>${list.length === 1 ? '1 movimiento' : `${list.length} movimientos`}</span>${money(total)}</p>${found !== total && html`<p class="dim">La cifra es la que se guardó al cerrar el mes. Los movimientos han cambiado después.</p>`}
-        ${list.length ? html`<ul class="rows">${list.map(t => movementRow(s, t))}</ul>` : html`<p class="empty">${type === 'income' ? 'No hay ingresos cobrados' : 'No hay gastos pagados'} en este mes.</p>`}<div class="acts shut">${button('Cerrar', 'close')}</div>`;
+    open(s, { key, id, index }) {
+      const p = s.model.periods[index], { total, rows, exact } = breakdown(s.model, index, key, id), figure = FIGURES[key], name = typeof figure === 'function' ? figure(s, id) : figure, whole = t => Math.abs(t.amount), part = x => !PARTIAL.has(key) || x.amount === whole(x.t) || x.amount === -x.t.amount ? null : ['used', 'jar-out'].includes(key) ? x.amount : -x.amount;
+      const reserve = m => s.model.data.reserves.find(r => r.id === m.reserveId)?.name, note = m => html`<li class="mov"><div><span class="tile" style="--t:${look(reserve(m) ?? '').color}">${icon(m.reserveId ? look(reserve(m) ?? '').icon : 'interna')}</span><span class="what"><span>${m.kind === 'savingsTransfer' ? 'Del ahorro al mes' : m.kind === 'release' ? `Sacado de «${reserve(m)}»` : `Aportado a «${reserve(m)}»`}</span><small class="dim">${shortDate(m.date)}${m.kind === 'savingsTransfer' ? '' : m.source === 'savings' ? ', con el ahorro' : ', con el dinero del mes'}</small></span>${money(m.kind === 'release' ? -m.amount : m.amount)}</div></li>`;
+      return html`<h2 id="dlg-t">${name}, ${PERIOD(p)}</h2><p class="total listed"><span>${rows.length === 1 ? '1 movimiento' : `${rows.length} movimientos`}</span>${money(total)}</p>${!exact && html`<p class="dim">La cifra es la que se guardó al cerrar el mes. Los movimientos han cambiado después.</p>`}${key === 'shift' && html`<p class="dim">El banco los tiene en otro mes que el que les toca. Suman los de meses posteriores y restan los de este que llegaron después.</p>`}
+        ${rows.length ? html`<ul class="rows">${rows.map(x => x.t ? movementRow(s, x.t, { part: part(x) }) : note(x.m))}</ul>` : html`<p class="empty">No hay nada este mes.</p>`}<div class="acts shut">${button('Cerrar', 'close')}</div>`;
     },
     draft: () => ({})
   },
@@ -310,9 +332,12 @@ export const FORMS = {
 };
 
 const free = m => formatMoney(m.result(m.current).available), passes = (s, changes) => { const now = free(s.model), then = free(modelAfter(s.model, changes)); return now === then ? `«Disponible hoy» sigue en ${now}.` : `«Disponible hoy» pasará de ${now} a ${then}.`; };
-/** Textos que dependen de lo que se va eligiendo en los formularios de sueldos: { id del elemento: texto }. */
-export function salaryHints(s, name, now, draft) {
+/** Cómo cambian los saldos de las cuentas. */
+const balancesAfter = (s, changes) => { const then = modelAfter(s.model, changes).accounts, moved = s.accounts.filter(a => then.find(x => x.id === a.id).balance !== a.balance).map(a => `«${a.name}» pasará de ${formatMoney(a.balance)} a ${formatMoney(then.find(x => x.id === a.id).balance)}`); return moved.length ? `${moved.join(' y ')}.` : 'Los saldos no cambian.'; };
+/** Textos que dependen de lo que se va eligiendo en algunos formularios: { id del elemento: texto }. */
+export function hints(s, name, now, draft) {
   const { salaries, periods, current } = s.model, p = periods[current];
+  if (name === 'misplaced' && now.has('accountId')) { const ids = now.getAll('wrong'); if (!ids.length || !now.get('accountId')) return { 'move-effect': ids.length ? 'Elige la cuenta y verás cómo quedan los saldos.' : 'Ninguno marcado.' }; try { return { 'move-effect': balancesAfter(s, moveExpenses(s.model, ids, now.get('accountId'))) }; } catch (e) { return { 'move-effect': e.message }; } }
   if (name === 'rule') { const date = now.get('next'), to = date && salaries.dateFor({ type: 'income', categoryId: now.get('categoryId') || null, description: text(now, 'name') }, date); return { 'rule-hint': to && to !== date ? `Entra a final de mes, así que cuenta para ${PERIOD(periodOf(s.model.calendar, to))}. Igual con los siguientes.` : '' }; }
   if (name === 'salaries') { const days = Number(now.get('days')); return { 'salary-hint': !now.has('on') ? 'Ahora cada sueldo contará para el mes en que entra.' : days >= 1 && days <= 20 ? `En ${p.name.toLowerCase()}, los que entren desde el ${formatDate(addDays(p.to, 1 - days))}. Si uno llega ya en el mes nuevo, cuenta para ese mismo mes.` : '' }; }
   if (name === 'salary-moves' && draft.ids?.length) return { 'salary-effect': passes(s, settleStrays(s.model, draft.ids, new Set(now.getAll('salary')))) };

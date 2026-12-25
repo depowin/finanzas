@@ -4,6 +4,7 @@ import { AppError } from '../data/errors.js';
 import { periodOf } from '../domain/periods.js';
 import { formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
+import { assertSpends } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 const remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
@@ -11,7 +12,7 @@ const remove = (table, { id, version }) => ({ table, op: 'delete', record: { id,
 /** Un periodo cerrado no admite cambios: hay que usar el abierto o reabrirlo con un motivo. */
 export function assertOpen(model, date) { const p = periodOf(model.periods, date); if (p?.closed) throw new AppError(`${p.name} ya está cerrado. Asigna el movimiento a otro mes o reábrelo en Informes.`); }
 function assertAccount(model, accountId, bankDate) {
-  const a = model.data.accounts.find(x => x.id === accountId); if (!a) throw new AppError('Elige una cuenta.');
+  const a = model.data.accounts.find(x => x.id === accountId); if (!a) throw new AppError('Elige una cuenta.', { at: 'accountId' });
   if (bankDate && bankDate < a.openingDate) throw new AppError(`«${a.name}» empieza el ${formatDate(a.openingDate)}. Lo anterior ya está en su saldo inicial.`);
 }
 /** Fecha presupuestaria para que un movimiento cuente en el periodo elegido, conservando la fecha del banco. */
@@ -22,7 +23,7 @@ export function saveMovement(model, input) {
   const { data, today } = model, old = input.id ? data.transactions.find(t => t.id === input.id) : null;
   if (!(input.amount > 0)) throw new AppError('Escribe un importe mayor que cero, por ejemplo 25,00.');
   if (input.posted && input.date > today) throw new AppError('Un movimiento ya hecho no puede tener fecha futura. Desmarca «Ya está hecho» si es un previsto.');
-  if (old) assertOpen(model, old.budgetDate); assertOpen(model, input.budgetDate); assertAccount(model, input.accountId, input.posted && input.date);
+  if (old) assertOpen(model, old.budgetDate); assertOpen(model, input.budgetDate); assertAccount(model, input.accountId, input.posted && input.date); if (input.type === 'expense') assertSpends(model, input.accountId);
   const common = { bankDate: input.posted ? input.date : null, budgetDate: input.budgetDate, expectedDate: input.expectedDate || (input.posted ? old?.expectedDate ?? null : input.date), status: input.posted ? 'posted' : 'pending', notes: input.notes || null };
   if (input.type === 'transfer') {
     if (input.accountId === input.toAccountId) throw new AppError('Elige dos cuentas distintas.'); assertAccount(model, input.toAccountId, input.posted && input.date);

@@ -21,7 +21,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { FORMS, fill, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, salaryHints } from './ui/forms.js';
+import { accountsFor, FORMS, fill, hints, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
 import { findGroup, freshSorting, groupOptions, pickedGroups } from './ui/sorting.js';
 import { assign } from './usecases/sorting.js';
@@ -128,15 +128,15 @@ const ACTIONS = {
   movement: b => { const t = s.find(b.dataset.id); if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
   skip: b => { const t = s.find(b.dataset.id); return confirm(`¿Quitar «${t.description}» de lo previsto esta vez?`) && change(() => skipOccurrence(t), 'Quitado de lo previsto'); },
   'delete-movement': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Borrar la transferencia en las dos cuentas?' : `¿Borrar «${t.description}»?`) && change(() => deleteMovement(s.model, t.id), 'Movimiento borrado', true); },
-  'own-pairs': () => openForm('own-pairs', {}),
+  'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
   balance: b => openForm('balance', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
   'delete-account': b => erase('Accounts', b.dataset.id, 'Cuenta borrada'),
   rule: b => openForm('rule', { kind: b.dataset.kind, rule: state.data.get(b.dataset.kind === 'income' ? 'IncomeRules' : 'RecurringExpenses', b.dataset.id) }),
   'end-rule': b => confirm('¿Dejar de repetirlo? Lo ya anotado se conserva.') && change(() => endRule(s.model, b.dataset.kind, b.dataset.id), 'Ya no se repetirá'),
-  'month-moves': b => openForm('month-moves', { type: b.dataset.kind, index: pagerIndex() }),
-  'spend-moves': b => openForm('month-moves', { type: 'expense', index: s.report ?? s.model.current, category: b.dataset.id || null }),
+  'month-moves': b => openForm('month-moves', { key: b.dataset.kind, id: b.dataset.id || null, index: pagerIndex() }),
+  'spend-moves': b => openForm('month-moves', { key: 'category', id: b.dataset.id || null, index: s.report ?? s.model.current }),
   'new-jar': () => openForm('new-jar', {}),
   budget: b => { const index = pagerIndex(), id = b.dataset.id; openForm('budget', { categoryId: id, index, amount: id ? s.model.result(index).budgets.find(x => x.categoryId === id).limit : null }); },
   'delete-budget': b => { const { index } = form.data, own = s.model.data.budgets.some(x => x.categoryId === b.dataset.id && x.periodId && x.periodId === s.model.periods[index].row?.id); return change(() => saveBudget(s.model, { categoryId: b.dataset.id, amount: null, onlyIndex: own ? index : null }), 'Presupuesto quitado'); },
@@ -154,7 +154,7 @@ const ACTIONS = {
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
   'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(s.model, pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm(s.firstPay?.found.length ? 'first-salary' : 'write-salary', {}), 'write-salary': () => openForm('write-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
@@ -193,6 +193,8 @@ function propose() {
 function resort(focus) { const y = scrollY; render($('#main'), VIEWS.asignar(s)); scrollTo(0, y); if (focus) $(focus)?.focus({ preventScroll: true }); }
 /** Muestra solo los campos que corresponden a lo elegido. */
 function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); });
+  // Un gasto no sale de una cuenta de inversión: al cambiar de tipo cambian las cuentas que se pueden elegir.
+  if (form.name === 'movement' && f.elements.accountId && k && form.kind !== k) { form.kind = k; const list = accountsFor(s, k, form.data.t?.accountId), box = f.elements.accountId, kept = list.some(([id]) => id === box.value); fill(box, list); if (!kept && list[0]?.[0]) box.value = usual(s); }
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('categoryId') || '') === twins.dataset.twins;
   const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
@@ -201,7 +203,7 @@ function fit() { const f = $('#form'); if (!f) return; const now = new FormData(
     const auto = ownPeriod(s, now), month = f.elements.period; if (!form.fixed && month.value !== auto) { fill(month, periodChoices(s, now.get('date'), auto)); month.value = auto; now.set('period', auto); }
     const said = periodHint(s, now), line = $('#period-hint', f); line.textContent = said; line.hidden = !said;
   }
-  for (const [id, said] of Object.entries(salaryHints(s, form.name, now, form.draft))) { const line = $(`#${id}`, f); if (line) { line.textContent = said; line.hidden = !said; } }
+  for (const [id, said] of Object.entries(hints(s, form.name, now, form.draft))) { const line = $(`#${id}`, f); if (line) { line.textContent = said; line.hidden = !said; } }
 }
 /** Resumen de cada categoría de la lista que se está revisando: qué pasará con ella y su límite. */
 function showTotals(fields, f) {
