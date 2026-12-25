@@ -11,7 +11,7 @@ import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { splitTransfer } from './usecases/transfers.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
-import { deleteCategory, joinCategories, removal } from './usecases/categories.js';
+import { deleteCategory, joinCategories, removal, sameName, saveCategory } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
 import { button } from './ui/common.js';
 import { icon } from './ui/drawings.js';
@@ -20,15 +20,19 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { FORMS, fill, fillCategories, fillSubs, otherHint, periodChoices, reviewTotals } from './ui/forms.js';
+import { FORMS, fill, movementText, otherHint, periodChoices, reviewTotals } from './ui/forms.js';
+import { pickCategory, setCategory } from './ui/picker.js';
+import { findGroup, freshSorting, groupOptions, pickedGroups } from './ui/sorting.js';
+import { assign } from './usecases/sorting.js';
+import { newId } from './data/schema.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { settle } from './ui/swipe.js';
 import { onPull } from './ui/pull.js';
-import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, savedFormats, startImport } from './ui/import.js';
+import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, rowOptions, savedFormats, startImport } from './ui/import.js';
 import { readFile, useColumns } from './import/read.js';
 import { importChanges, undoImport } from './usecases/importing.js';
-import { buildBook, suggest } from './import/classify.js';
+import { guess } from './import/classify.js';
 import { scanReceipt } from './ui/scan.js';
 import { periodOf } from './domain/periods.js';
 
@@ -39,7 +43,7 @@ const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0 };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '' });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', sort: freshSorting(), folds: new Set() });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -140,6 +144,12 @@ const ACTIONS = {
   category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
   'join-category': b => { const from = form.data.category, to = b.dataset.id; return confirm(`¿Unir «${s.label(from.id)}» con «${s.label(to)}»? Sus movimientos, límites y subcategorías pasarán a «${s.label(to)}».`) && change(() => joinCategories(s.model, from.id, to), 'Categorías unidas'); },
+  'choose-category': async () => { const f = $('#form'), mine = form, id = await pickFor(FORMS[form.name].pick(s, new FormData(f), form.data), f.elements.categoryId.value); if (id === undefined || form !== mine) return; form.chosen = true; setCategory(s, f, id); fit(); },
+  'pick-what': async b => { const n = +b.dataset.id, { imp } = memory, what = await pickFor(rowOptions(s, n)); if (what === undefined || memory.imp !== imp) return; const more = choose(imp, n, what); review(`[data-do=pick-what][data-id="${n}"]`); if (more) say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); },
+  'sort-pick': async b => { const key = b.dataset.id, id = await pickFor(groupOptions(s, findGroup(s, key))); if (id === undefined) return; const { picks, off } = memory.sort; if (id) { picks.set(key, id); off.delete(key); } else { picks.delete(key); off.add(key); } resort(`[data-do=sort-pick][data-id="${CSS.escape(key)}"]`); },
+  'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
+  'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
+  'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
   'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
@@ -160,10 +170,22 @@ const ACTIONS = {
 async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
-function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; fit(); }
+function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
+/** Abre el selector de categorías. Las que se crean ahí se guardan en el momento, para poder elegirlas. */
+const pickFor = (options, value = options.value) => pickCategory(() => s, { ...options, value, create: async ({ name, kind, parentId }) => {
+  const record = { id: newId(), name, kind, parentId }; if (stale) { await withSession(() => state.data.load()); stale = false; keepScroll(); } const same = sameName(s.model, record); if (same) return same.id;
+  try { await withSession(() => state.data.commit(saveCategory(s.model, record))); } catch (e) { if (e instanceof NetworkError) stale = true; throw e instanceof AppError ? e : new AppError(explain(e)); } keepScroll(); return record.id;
+} });
+/** Propone categoría mientras se escribe el movimiento, hasta que la persona elija una. */
+function propose() {
+  const f = $('#form'), now = new FormData(f), kind = now.get('type'); if (form.name !== 'movement' || form.chosen || !['income', 'expense'].includes(kind) || form.data.virtual) return;
+  const row = movementText(now, form.data.t), { id, whole } = row.payee.trim().length > 2 ? guess(row, s.book, kind) : { id: null }; if ((f.elements.categoryId.value || null) !== id || id) setCategory(s, f, id, id ? whole ? 'Falta la subcategoría' : 'Propuesta' : ''); fit();
+}
+/** Redibuja la pantalla de asignar sin releer los datos ni perder el sitio. */
+function resort(focus) { const y = scrollY; render($('#main'), VIEWS.asignar(s)); scrollTo(0, y); if (focus) $(focus)?.focus({ preventScroll: true }); }
 /** Muestra solo los campos que corresponden a lo elegido. */
-function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); }); f.querySelectorAll('[data-new]').forEach(x => { x.hidden = f.elements[x.dataset.new].value !== 'new'; });
-  const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('subId') || now.get('categoryId') || '') === twins.dataset.twins;
+function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); });
+  const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('categoryId') || '') === twins.dataset.twins;
   const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
 }
@@ -190,7 +212,7 @@ function pointOut(e) {
   const field = e.at && $('#form')?.elements[e.at]; if (!(field instanceof HTMLElement) || field.closest('[hidden]')) return false;
   const note = document.createElement('p'), clash = form.name === 'category' && form.data.category && e.clash; note.className = 'neg trouble'; note.id = 'trouble'; note.setAttribute('role', 'alert');
   render(note, html`${explain(e)}${clash && html` ${button('Unir las dos', 'join-category', { id: e.clash }, 'link')}`}`);
-  const fold = field.closest('details'); if (fold) fold.open = true; (field.closest('li, label') ?? field).after(note); field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', 'trouble'); field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'center' }); return true;
+  const seen = field.type === 'hidden' ? field.previousElementSibling : field, fold = field.closest('details'); if (fold) fold.open = true; (field.closest('li, label') ?? field).after(note); field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', 'trouble'); seen.focus({ preventScroll: true }); seen.scrollIntoView({ block: 'center' }); return true;
 }
 async function busy(fn) {
   const box = $('#dlg').open ? $('#dlg') : $('#main'), buttons = [...box.querySelectorAll('button:not(:disabled)')], error = $('#dlg').open && $('#form-error'); buttons.forEach(b => { b.disabled = true; }); if (error) error.textContent = ''; $('.trouble')?.remove(); $('[aria-invalid]')?.removeAttribute('aria-invalid');
@@ -206,10 +228,10 @@ async function scan(file) {
   let r; try { r = await scanReceipt(file, s.model.today, tell); } catch (e) { return tell(explain(e)); } if (!open()) return;
   // Si no se lee ni el total ni la fecha, el nombre tampoco es de fiar.
   if (!r.sure && !r.date) r.merchant = '';
-  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; fit(); } fillCategories(s, f, 'expense');
+  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; setCategory(s, f, null); fit(); }
   if (r.amount && r.sure) { set('amount', moneyInput(r.amount)); seen.push(`total de ${formatMoney(r.amount)}`); }
   if (r.date) { set('date', r.date); fill(f.elements.period, periodChoices(s, r.date)); seen.push(`fecha ${formatDate(r.date)}`); }
-  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); fillCategories(s, f, 'expense', suggest({ payee: r.merchant, text: '', kind: '', amount: -1 }, buildBook(s.model.data)) ?? ''); seen.push(r.merchant); }
+  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); propose(); seen.push(r.merchant); }
   const twin = r.sure && s.model.data.transactions.find(t => t.amount === -r.amount && (t.bankDate || t.expectedDate) === (r.date ?? s.model.today));
   tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', twin ? `Ojo: ya hay un gasto igual ese día, «${twin.description}».` : ''].filter(Boolean).join(' '));
   if (!r.sure) f.elements.amount.focus({ preventScroll: true });
@@ -243,7 +265,9 @@ document.addEventListener('click', async e => {
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); });
+// Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
+document.addEventListener('toggle', e => { const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {
   const t = e.target, f = t.form, { imp } = memory;
   if (t.id === 'import-file') { const file = t.files[0]; t.value = ''; return file && openFile(file); }
@@ -257,15 +281,15 @@ document.addEventListener('change', e => {
   if (t.id === 'import-cash' || t.id === 'import-worth') { const cents = t.value.trim() ? parseMoney(t.value) : null; if (cents === null && t.value.trim()) return say('Escribe el importe como 1234,56'); imp.start[t.id.slice(7)] = cents; return review(`#${t.id}`); }
   if (t.id === 'import-sure') { imp.sure = t.checked; return review('#import-sure'); }
   if (t.dataset.on) { const n = +t.dataset.on; imp.choices.set(n, { ...imp.choices.get(n), on: t.checked }); return review(`[data-on="${n}"]`); }
-  if (t.dataset.what) { const n = +t.dataset.what, more = choose(imp, n, t.value); review(`[data-what="${n}"]`); return more && say(`Aplicado también a ${more === 1 ? 'otro movimiento igual' : `otros ${more} iguales`}`); }
+  if (t.dataset.sort) { memory.sort.off[t.checked ? 'delete' : 'add'](t.dataset.sort); return resort(`[data-sort="${CSS.escape(t.dataset.sort)}"]`); }
   if (f?.id === 'columns') { if (t.name === 'way') f.className = t.value; return; }
   if (t.id === 'report') { memory.report = +t.value; return keepScroll(); } if (f?.id !== 'form') return;
   if (t.hasAttribute('aria-invalid')) { t.removeAttribute('aria-invalid'); $('.trouble')?.remove(); }
-  if (t.name === 'type' && t.value !== 'transfer' && f.elements.subId) fillCategories(s, f, t.value);
-  if (t.name === 'categoryId' && f.elements.subId) fillSubs(s, f);
+  // Al pasar de gasto a ingreso, la categoría elegida ya no vale.
+  if (t.name === 'type' && t.value !== 'transfer' && f.elements.categoryId && s.category(f.elements.categoryId.value)?.kind !== t.value) { form.chosen = false; setCategory(s, f, null); propose(); }
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
   const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
-  fit(); if (t.value === 'new' && ['categoryId', 'subId'].includes(t.name)) $(`[data-new=${t.name}] input`, f).focus(); if (form.name !== 'movement') return;
+  fit(); if (form.name !== 'movement') return;
   if (t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
 });
 document.addEventListener('submit', e => {

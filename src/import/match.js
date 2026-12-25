@@ -2,7 +2,7 @@
 import { addDays, formatDate } from '../domain/dates.js';
 import { occurrences } from '../domain/recurrence.js';
 import { periodOf } from '../domain/periods.js';
-import { alike, buildBook, payeeKey, realPayee, suggest } from './classify.js';
+import { alike, buildBook, guess, payeeKey, realPayee } from './classify.js';
 import { plain } from './values.js';
 
 export const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
@@ -35,7 +35,7 @@ export function planImport(model, { statement, accountId, investmentId = null, c
   // 1. Misma fecha e importe. Se emparejan de uno en uno: dos cafés iguales el mismo día son dos.
   for (const r of free.filter(open)) { const same = (posted.get(r.amount) || []).filter(t => !used.has(t.id) && t.bankDate === r.date), t = same.find(x => alike(said(r), x.merchant || x.description)) ?? same[0]; if (t) take(r, already(t), t); }
   // 2. Fechas cercanas, pendientes y previstos. Gana la pareja más próxima.
-  const pairs = [], guess = new Map(), category = r => { if (!guess.has(r)) guess.set(r, suggest(r, book)); return guess.get(r); };
+  const pairs = [], guesses = new Map(), guessed = r => { if (!guesses.has(r)) guesses.set(r, guess(r, book)); return guesses.get(r); }, category = r => guessed(r).id;
   for (const r of free.filter(open)) {
     for (const t of posted.get(r.amount) || []) { if (used.has(t.id)) continue; const d = days(t.bankDate, r.date), near = t.importBatchId ? Math.abs(d) <= SAME && t.bankDate >= statement.from && t.bankDate <= statement.to : d >= -EARLY && d <= LATE; if (near) pairs.push([Math.abs(d) + (alike(said(r), t.merchant || t.description) ? 0 : 3), r, already(t), t]); }
     for (const t of pending) {
@@ -55,6 +55,8 @@ export function planImport(model, { statement, accountId, investmentId = null, c
     if (reason) return { ...base, state: 'skip', reason, early: !row.skip && early(row) }; if (base.state === 'known') return base;
     const has = hit?.target.categoryId, proposed = has ?? (['income', 'expense', undefined].includes(hit?.target.type) ? category(row) : null), own = !hit && (row.invest ? investmentId : tails.get(row.iban) !== accountId && tails.get(row.iban));
     base.what = (choice.what?.startsWith('e:') ? null : choice.what) ?? (own ? `t:${own}` : proposed ? `${row.amount > 0 && book.kinds.get(proposed) === 'expense' ? 'r' : 'c'}:${proposed}` : '');
+    // Se sabe la categoría pero no la subcategoría: se señala para que la elija la persona.
+    base.vague = base.state === 'new' && choice.what === undefined && !own && base.what !== '' && guessed(row).whole;
     base.settled = Boolean(has) || base.state === 'pair' || hit?.target.type === 'transfer';
     if (base.state === 'new') {
       const to = base.what.startsWith('t:') && data.accounts.find(a => a.id === base.what.slice(2)); if (row.invest && !base.what) base.problem = 'Elige a qué cuenta de inversión va'; 

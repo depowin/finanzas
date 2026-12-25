@@ -10,6 +10,7 @@ import { categoriesView } from './categories.js';
 import { MONTH_VIEWS } from './month.js';
 import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
+import { sortingView } from './sorting.js';
 import { getMode } from './theme.js';
 
 export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
@@ -38,9 +39,9 @@ function settingsView(s) {
     <section><h2>Sesión</h2><ul class="set"><li><div><h3>${s.user.email}</h3><p class="dim">Al salir se borran los datos de la memoria. En este dispositivo nunca se guardan movimientos ni claves.</p></div>${button('Cerrar sesión', 'out')}</li><li><div><h3>Desvincular la app</h3><p class="dim">Retira el permiso concedido en Google</p></div>${button('Desvincular', 'revoke')}</li></ul></section></div></div>`;
 }
 const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'presupuestos', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView };
-/** Importar no tiene sitio propio en el menú: forma parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
-const place = view => view === 'importar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView };
+/** Importar y asignar categorías no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
+const place = view => view === 'importar' || view === 'asignar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 
 export const navigation = view => SECTIONS.map(([k, t]) => html`<a href="#${k}" ${k === place(view) ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`);
 export const tabs = (view, canEdit) => { const at = ['inicio', 'movimientos', 'planificacion'].includes(below(view)) ? below(view) : 'mas', tab = (k, t) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`; return html`${tab('inicio', 'Inicio')}${tab('movimientos', 'Movimientos')}${canEdit && html`<button type="button" class="add" data-do="add"><span>${icon('plus')}</span>Añadir</button>`}${tab('planificacion', 'Planes')}${tab('mas', 'Más')}`; };

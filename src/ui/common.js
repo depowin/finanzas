@@ -22,5 +22,8 @@ export function movementRow(s, t, { id = t.id, own = false } = {}) {
   const body = html`<span class="tile" style="--t:${style.color}">${icon(style.icon)}</span><span class="what"><span>${t.description}</span><small class="dim">${shortDate(date)}, ${what}${moved ? `, cuenta para el ${formatDate(t.budgetDate)}` : ''} ${t.status !== 'posted' && html`<span class="tag wait">${late ? 'Atrasado' : 'Pendiente'}</span>`}${paid && html`<span class="tag res">Con reserva</span>`}</small></span>${transfer && !own ? money(Math.abs(t.amount), 'dim') : html`<span class="num ${t.amount > 0 && !transfer ? 'pos' : ''}">${t.amount > 0 ? '+' : ''}${formatMoney(t.amount)}</span>`}`;
   return html`<li class="mov">${s.canEdit ? html`<button type="button" data-do="movement" data-id="${id}" aria-haspopup="dialog">${body}</button>` : html`<div>${body}</div>`}</li>`;
 }
-/** Aviso de que hay gastos e ingresos que parecen dinero entre cuentas propias. */
-export const ownPairs = s => { const n = s.canEdit ? s.likely.pairs.length : 0; return n > 0 && html`<p class="why ask"><span>${n === 1 ? 'Un gasto y un ingreso parecen' : `${n} gastos y otros tantos ingresos parecen`} dinero entre vuestras cuentas.</span>${button('Revisar', 'own-pairs')}</p>`; };
+/** Lo que falta por revisar: movimientos sin categoría y parejas que parecen dinero entre cuentas. */
+export function pending(s, { loose = true } = {}) {
+  if (!s.canEdit) return ''; const n = loose ? s.loose : 0, pairs = s.likely.pairs.length, line = (text, tag) => html`<li>${tag(html`<span>${text}</span>${icon('right')}`)}</li>`;
+  return (n > 0 || pairs > 0) && html`<ul class="todo">${n > 0 && line(n === 1 ? '1 movimiento sin categoría' : `${n} movimientos sin categoría`, x => html`<a href="#asignar">${x}</a>`)}${pairs > 0 && line(pairs === 1 ? '1 gasto y 1 ingreso parecen dinero entre cuentas' : `${pairs} gastos y ${pairs} ingresos parecen dinero entre cuentas`, x => html`<button type="button" data-do="own-pairs" aria-haspopup="dialog">${x}</button>`)}</ul>`;
+}

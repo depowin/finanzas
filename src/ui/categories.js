@@ -4,19 +4,20 @@ import { icon } from './drawings.js';
 import { button, head, top } from './common.js';
 import { usualSubs } from '../usecases/categories.js';
 
+/** Una tarjeta por categoría. Al tocarla se abre con sus subcategorías y lo que se puede hacer con ella. */
 function group(s, kind) {
-  return html`<ul class="rows cat">${s.tree.list(kind).filter(c => s.tree.isRoot(c)).map(c => {
-    const l = s.look(c.id), subs = s.tree.subs(c.id), name = html`<span class="tile" style="--t:${l.color}">${icon(l.icon)}</span><span>${c.name}</span>`;
-    return html`<li>${s.canEdit ? html`${button(name, 'category', { id: c.id, aria: `Editar ${c.name}` }, 'cname')}${button(html`${icon('plus')}Subcategoría`, 'new-sub', { id: c.id, aria: `Añadir subcategoría de ${c.name}` }, 'link add-sub')}` : html`<div class="cname">${name}</div>`}
-      ${subs.length > 0 && html`<div class="cats">${subs.map(x => s.canEdit ? button(x.name, 'category', { id: x.id, aria: `Editar ${x.name}, de ${c.name}` }) : html`<span class="tag">${x.name}</span>`)}</div>`}</li>`;
+  const tile = c => { const l = s.look(c.id); return html`<span class="tile" style="--t:${l.color}">${icon(l.icon)}</span>`; }, act = (label, sign, name, id, aria) => html`<li><button type="button" class="opt new" data-do="${name}" data-id="${id}" aria-label="${aria}">${icon(sign)}<span>${label}</span></button></li>`;
+  return html`<ul class="cards">${s.tree.list(kind).filter(c => s.tree.isRoot(c)).map(c => {
+    const subs = s.tree.subs(c.id), head = html`${tile(c)}<span><span>${c.name}</span>${subs.length > 0 && html`<small class="dim">${subs.length === 1 ? '1 subcategoría' : `${subs.length} subcategorías`}</small>`}</span>`; if (!s.canEdit && !subs.length) return html`<li><div class="card opt">${head}</div></li>`;
+    return html`<li><details class="card" data-fold="${c.id}" ${s.folds.has(c.id) ? 'open' : ''}><summary>${head}${icon('right')}</summary><ul>${subs.map(x => html`<li>${s.canEdit ? html`<button type="button" class="opt" data-do="category" data-id="${x.id}" aria-label="Editar ${x.name}, de ${c.name}">${tile(x)}<span>${x.name}</span></button>` : html`<div class="opt">${tile(x)}<span>${x.name}</span></div>`}</li>`)}${s.canEdit && html`${act('Nueva subcategoría', 'plus', 'new-sub', c.id, `Añadir subcategoría de ${c.name}`)}${act('Cambiar nombre, mover o borrar', 'editar', 'category', c.id, `Editar ${c.name}`)}`}</ul></details></li>`;
   })}</ul>`;
 }
 export function categoriesView(s) {
   const some = s.model.data.categories.some(c => !s.tree.isRoot(c)), { categoryRules } = s.model.data, usual = s.canEdit && usualSubs(s.model).length > 0;
-  return html`${top('Categorías', s.canEdit ? 'Toca una para cambiarle el nombre, moverla o borrarla' : 'En qué entra y en qué se va el dinero', s.canEdit && html`${button('Añadir categoría', 'category', {}, 'btn main')}${button('Cargar una lista', 'budget-list')}`)}<div class="sheet">${s.notices}
+  return html`${top('Categorías', 'Toca una para ver sus subcategorías', s.canEdit && html`${button('Añadir categoría', 'category', {}, 'btn main')}${button('Cargar una lista', 'budget-list')}`)}<div class="sheet">${s.notices}
     ${usual && !some && html`<section class="eq block"><h2>Empieza con las habituales</h2><p class="lead">Restaurantes dentro de Ocio, Farmacia dentro de Salud… Marca las que os sirvan. Luego puedes cambiarlas o borrarlas.</p>${button('Elegir subcategorías', 'usual-subs', {}, 'btn main')}</section>`}
     <div class="grid"><section><h2>Gastos</h2>${group(s, 'expense')}</section><section><h2>Ingresos</h2>${group(s, 'income')}
-      <div class="after">${head('Clasificación automática', s.canEdit && button('Añadir', 'category-rule', { aria: 'Añadir regla de clasificación' }, 'link'))}<p class="dim">Al importar, cada movimiento toma la categoría que le disteis la última vez al mismo nombre. Una regla manda sobre eso.</p>${categoryRules.length > 0 && html`<ul class="rows">${categoryRules.slice().sort((a, b) => a.pattern.localeCompare(b.pattern, 'es')).map(r => html`<li class="two"><p>Si pone «${r.pattern}»: ${s.label(r.categoryId)}</p>${s.canEdit && button('Editar', 'category-rule', { id: r.id, aria: `Editar la regla de ${r.pattern}` }, 'link')}</li>`)}</ul>`}</div></section></div>
+      <div class="after">${head('Asignación automática', s.canEdit && button('Añadir', 'category-rule', { aria: 'Añadir regla de clasificación' }, 'link'))}<p class="dim">Cada movimiento toma la categoría que le disteis la última vez al mismo nombre. Si es nuevo, la app lo busca entre los comercios y pagos que conoce. Una regla manda sobre todo eso.</p>${s.canEdit && html`<p><a class="go-sort" href="#asignar">Asignar categorías a lo ya guardado</a></p>`}${categoryRules.length > 0 && html`<ul class="rows">${categoryRules.slice().sort((a, b) => a.pattern.localeCompare(b.pattern, 'es')).map(r => html`<li class="two"><p>Si pone «${r.pattern}»: ${s.label(r.categoryId)}</p>${s.canEdit && button('Editar', 'category-rule', { id: r.id, aria: `Editar la regla de ${r.pattern}` }, 'link')}</li>`)}</ul>`}</div></section></div>
     ${usual && some && html`<p class="lead">${button('Añadir más subcategorías habituales', 'usual-subs')}</p>`}</div>`;
 }
 /** Gasto por categoría principal, con lo que suma cada subcategoría. */

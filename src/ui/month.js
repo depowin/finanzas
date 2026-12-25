@@ -1,7 +1,7 @@
 // Pantallas que se recorren mes a mes: Inicio, Movimientos y Presupuestos.
 import { html } from './html.js';
 import { bills, icon, jar, look, newJar, pig, shelfOfJars } from './drawings.js';
-import { button, head, money, movementRow, ownPairs, short, sums, top, euros } from './common.js';
+import { button, head, money, movementRow, pending, short, sums, top, euros } from './common.js';
 import { monthBar, pager } from './pager.js';
 import { formatMoney } from '../domain/money.js';
 import { investmentsPage, sides } from './accounts.js';
@@ -82,8 +82,8 @@ export const MONTH_VIEWS = {
   inicio: s => {
     if (!s.accounts.length) return html`${top('Inicio', 'Vuestro documento familiar está conectado')}${s.notices}${shelfOfJars()}<p class="empty first">Los tarros se llenarán con vuestro dinero. Empieza añadiendo la primera cuenta.</p><div class="sheet">${s.canEdit && start(s)}</div>`;
     const { data } = s.model, begun = data.incomeRules.length && data.recurringExpenses.length && data.reserves.length;
-    return html`<div class="top desk"><h1>Inicio</h1><div class="acts">${add(s)}</div></div>${s.notices}${ownPairs(s)}${monthBar(s.model.periods)}${pager(s.model.periods)}<section class="sheet">${!begun && s.canEdit && html`<div class="block">${start(s)}</div>`}${head('Evolución prevista del dinero total')}${s.chart}</section>`;
+    return html`<div class="top desk"><h1>Inicio</h1><div class="acts">${add(s)}</div></div>${s.notices}${pending(s)}${monthBar(s.model.periods)}${pager(s.model.periods)}<section class="sheet">${!begun && s.canEdit && html`<div class="block">${start(s)}</div>`}${head('Evolución prevista del dinero total')}${s.chart}</section>`;
   },
-  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${sides(s, 'movimientos')}${s.notices}${ownPairs(s)}${monthBar(s.model.periods)}<div class="sheet"><div class="find"><input id="q" type="search" placeholder="Buscar por texto, categoría o importe" aria-label="Buscar movimientos" value="${s.query}"><div class="chips">${FILTERS.map(([k, t]) => html`<button type="button" data-filter="${k}" aria-pressed="${s.filter === k}">${t}</button>`)}</div></div>${pager(s.model.periods)}</div>`,
+  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${sides(s, 'movimientos')}${s.notices}${pending(s)}${monthBar(s.model.periods)}<div class="sheet"><div class="find"><input id="q" type="search" placeholder="Buscar por texto, categoría o importe" aria-label="Buscar movimientos" value="${s.query}"><div class="chips">${FILTERS.map(([k, t]) => html`<button type="button" data-filter="${k}" aria-pressed="${s.filter === k}">${t}</button>`)}</div></div>${pager(s.model.periods)}</div>`,
   presupuestos: s => html`${top('Presupuestos')}${s.notices}${monthBar(s.model.periods)}<div class="sheet">${pager(s.model.periods)}</div>`
 };

@@ -1,8 +1,9 @@
 // Clasificación automática. Manda lo que ha decidido la familia: primero sus reglas, después cómo clasificó antes a quien cobra o paga.
 import { categoryTree } from '../domain/categories.js';
+import { EXPENSES, INCOMES } from './known.js';
 import { plain } from './values.js';
 
-const DROP = new Set('gmbh ag kg kgaa ug ohg gbr mbh se ev eg co und the der die das dem sagt danke visa card karte girocard kartenzahlung kartentransaktion lastschrift gutschrift ueberweisung uberweisung sepa payment zahlung sumup izettle zettle paypal europe sarl cie sca www de com net filiale fil sucursal sl sa nr'.split(' '));
+const DROP = new Set('gmbh ag kg kgaa ug ohg gbr mbh se ev eg co und the der die das dem sagt danke visa card karte girocard kartenzahlung kartentransaktion lastschrift gutschrift ueberweisung uberweisung sepa payment zahlung sumup izettle zettle paypal europe sarl cie sca www de com net filiale fil sucursal sl sa nr gasto ingreso movimiento'.split(' '));
 /** Con un intermediario de pago, quien cobra de verdad está en el concepto. */
 export const realPayee = ({ payee, text }) => /paypal|klarna|amazon payments/i.test(payee) ? /ihr einkauf bei ([^,/]{2,60})/i.exec(text ?? '')?.[1].trim() ?? payee : payee;
 /** Nombre reducido a sus primeras palabras con sentido: «MERCADO 4412 GMBH//BERLIN» y «Mercado» coinciden. */
@@ -10,31 +11,6 @@ export const payeeKey = name => plain(name).split('//')[0].replace(/[^\p{L}\p{N}
 const words = t => new Set(payeeKey(t).split(' ').filter(w => w.length > 3));
 /** ¿Hablan de lo mismo dos textos? Basta con una palabra larga en común. */
 export const alike = (a, b) => { const x = words(a); return [...words(b)].some(w => x.has(w)); };
-
-/** [texto del movimiento, códigos de comercio, nombre de la categoría] */
-const HINTS = [
-  [/\b(rewe|edeka|aldi|lidl|penny|netto|kaufland|norma|tegut|denns|alnatura|rossmann|dm drogerie|dm fil)\b|supermarkt|supermercado|lebensmittel|backerei|metzgerei|panaderia/, [[5411, 5411], [5422, 5499]], /super|comida|aliment/],
-  [/\b(aral|shell|esso|jet|bvg|mvg|hvv|rmv|vrr|taxi|uber|bolt|flixbus)\b|tankstelle|deutsche bahn|db vertrieb|deutschlandticket|parkhaus|gasolinera/, [[4111, 4131], [4784, 4789], [5541, 5542], [7523, 7523]], /transporte|coche/],
-  [/apotheke|\bpraxis\b|zahnarzt|\barzt\b|klinik|krankenhaus|farmacia|optik/, [[5912, 5912], [8011, 8099]], /salud|medic|farmacia/],
-  [/versicherung|haftpflicht|\bseguros?\b/, [[6300, 6399]], /seguro/],
-  [/stadtwerke|\bstrom\b|\bgas\b|\benergie|telekom|vodafone|telefonica|\bo2\b|1&1|rundfunk|electricidad/, [[4812, 4816], [4899, 4900]], /suministro|luz|internet/],
-  [/\bmiete\b|kaltmiete|warmmiete|hausverwaltung|hausgeld|\balquiler\b|hipoteca/, [[6513, 6513]], /vivienda|alquiler|hipoteca|casa/],
-  [/\b(h&m|zara|c&a|deichmann|zalando|primark)\b|bekleidung|schuhe/, [[5611, 5699]], /ropa/],
-  [/\b(kita|hort|schule|smyths)\b|kindergarten|spielwaren|colegio|escuela/, [[5641, 5641], [5945, 5945], [8211, 8211], [8351, 8351]], /\bhij|escuela|colegio/],
-  [/restaurant|\bcafe\b|pizz|\bkino\b|netflix|spotify|disney|gasthaus|imbiss|mcdonald|burger/, [[5811, 5818], [7832, 7999]], /ocio|restaurante|entretenimiento/],
-  [/darlehen|\bkredit\b|tilgung|prestamo/, [], /prestamo|credito/]
-], INCOME = [[/gehalt|\blohn\b|bezuge|nomina|sueldo|salary/, /sueldo|nomina|salario/], [/kindergeld|elterngeld|wohngeld|familienkasse|\bayuda\b/, /ayuda|subsidio/], [/zins|interes|dividend|ausschuttung|interest/, /interes|dividend|rendimiento/]];
-
-/** [texto del movimiento, subcategoría]. Solo se propone si hay una sola subcategoría que encaje. */
-const FINER = [
-  [/\b(rewe|edeka|aldi|lidl|penny|netto|kaufland|norma|tegut|denns|alnatura)\b|supermarkt|supermercado|lebensmittel/, /supermercado|comestibles/],
-  [/apotheke|farmacia/, /farmacia|medicinas?\b|medicamento/], [/zahnarzt/, /dentista/], [/\barzt\b|\bpraxis\b|klinik|krankenhaus/, /medicos?\b/], [/optik/, /optica|gafas/], [/rossmann|dm drogerie|dm fil/, /drogueria|higiene|limpieza/], [/backerei|panaderia/, /panaderia/],
-  [/\b(aral|shell|esso|jet)\b|tankstelle|gasolinera/, /combustible|gasolina|diesel/], [/parkhaus/, /aparcamiento|parking/], [/\b(bvg|mvg|hvv|rmv|vrr|flixbus)\b|deutsche bahn|db vertrieb|deutschlandticket/, /publico|\b(tren|bus|autobus|billetes)\b/],
-  [/\bstrom\b|electricidad/, /\bluz\b|electric/], [/\bgas\b/, /\bgas\b|calefaccion/], [/telekom|vodafone|telefonica|\bo2\b|1&1/, /internet|telefono|movil/], [/rundfunk/, /\b(radio|tv|television)\b/], [/\bmiete\b|kaltmiete|warmmiete|\balquiler\b|hipoteca/, /alquiler|hipoteca/],
-  [/deichmann|schuhe/, /calzado|zapatos/], [/\b(kita|hort|schule)\b|kindergarten|colegio|escuela/, /escuela|colegio|guarderia|\b(kita|hort)\b/], [/spielwaren|smyths/, /juguetes/],
-  [/netflix|spotify|disney/, /suscripcion|netflix|spotify|disney/], [/\bkino\b/, /\bcine\b/], [/restaurant|\bcafe\b|pizz|gasthaus|imbiss|mcdonald|burger/, /restaurante|comer fuera|comida fuera/],
-  [/kindergeld/, /kindergeld|por hijos/], [/wohngeld/, /wohngeld|vivienda/], [/dividend|ausschuttung/, /dividend/]
-];
 
 /** Prepara lo aprendido de los movimientos ya guardados. */
 export function buildBook({ transactions, categories, categoryRules = [] }) {
@@ -45,16 +21,38 @@ export function buildBook({ transactions, categories, categoryRules = [] }) {
     const side = t.amount < 0 ? '-' : '+', first = key.split(' ')[0]; keys.set(side + key, t.categoryId); if (first.length > 3) firsts.set(side + first, (firsts.get(side + first) ?? new Set()).add(t.categoryId));
   }
   const rules = categoryRules.filter(r => kinds.has(r.categoryId)).map(r => ({ ...r, find: plain(r.pattern) })).sort((a, b) => (b.priority || 0) - (a.priority || 0) || b.find.length - a.find.length);
-  return { categories, tree: categoryTree(categories), kinds, keys, firsts, rules, byRule };
+  return { categories, tree: categoryTree(categories), kinds, keys, firsts, rules, byRule, names: new Map(categories.map(c => [c.id, named(c.name)])) };
 }
-/** Categoría propuesta para una fila del banco, o null si no hay motivos para proponer ninguna. */
-export function suggest(row, { categories, tree, kinds, keys, firsts, rules }) {
-  const who = realPayee(row), all = plain(`${who} ${row.payee} ${row.text} ${row.kind}`), side = row.amount < 0 ? '-' : '+', key = payeeKey(who), kind = row.amount < 0 ? 'expense' : 'income';
-  const rule = rules.find(r => all.includes(r.find) && (row.amount > 0 || kinds.get(r.categoryId) === 'expense')); if (rule) return rule.categoryId;
-  if (key && keys.has(side + key)) return keys.get(side + key);
-  const first = firsts.get(side + key.split(' ')[0]); if (first?.size === 1) return [...first][0];
-  const mine = categories.filter(c => c.kind === kind), mcc = Number(row.mcc), hit = kind === 'income' ? INCOME.find(([t]) => t.test(all)) : HINTS.find(([, codes]) => mcc && codes.some(([a, b]) => mcc >= a && mcc <= b)) ?? HINTS.find(([t]) => t.test(all));
-  const main = hit ? mine.find(c => tree.isRoot(c) && hit.at(-1).test(plain(c.name)))?.id ?? null : null, finer = FINER.find(([t]) => t.test(all)), subs = finer ? mine.filter(c => !tree.isRoot(c) && finer[1].test(plain(c.name))) : [], inside = subs.filter(c => tree.parent(c.id) === main);
+/** Palabras de un nombre de categoría que dicen algo por sí solas. */
+const EMPTY = new Set('otros otras varios gasto gastos ingreso ingresos pago pagos anual mensual cuenta banco dinero ayuda ayudas casa para fuera'.split(' '));
+const named = name => plain(name).replace(/\(.*?\)/g, ' ').split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3 && !EMPTY.has(w));
+const single = list => list.length === 1 ? list[0] : null;
+/** Las categorías cuyo nombre aparece en el texto, entero o al menos con dos palabras. Gana la que tiene más. */
+function byName(all, list, tree, names) {
+  const words = new Set(all.split(/[^\p{L}\p{N}]+/u)), hits = list.map(c => { const w = names.get(c.id), n = w.filter(x => words.has(x)).length; return { c, n, full: n > 0 && n === w.length }; }).filter(x => x.n), full = hits.filter(x => x.full), pool = full.length ? full : hits.filter(x => x.n > 1), top = Math.max(0, ...pool.map(x => x.n)), best = pool.filter(x => x.n === top).map(x => x.c);
+  return { full: full.length > 0, best: best.length > 1 ? best.filter(c => !tree.isRoot(c)).length ? best.filter(c => !tree.isRoot(c)) : best : best };
+}
+/** Entre las categorías de la familia, las que encajan con un concepto conocido. */
+function fitting({ sub = [], label, main, near }, list, tree) {
+  const roots = list.filter(c => tree.isRoot(c)), subs = list.filter(c => !tree.isRoot(c)), name = c => plain(c.name), wanted = [main ?? []].flat(), above = c => plain(list.find(x => x.id === tree.parent(c.id))?.name ?? ''), root = wanted.map(m => roots.find(c => m.test(name(c)))).find(Boolean) ?? null;
+  if (label) { const found = subs.concat(roots).filter(c => label.test(plain(tree.label(c.id).replace('›', ' ')))); if (found.length) return found; }
+  for (const re of sub) { const found = subs.filter(c => re.test(name(c))); for (const m of wanted) { const inside = found.filter(c => m.test(above(c))); if (inside.length) return inside; } if (found.length && !(near && root)) return found; }
+  if (!root) for (const re of sub) { const own = roots.filter(c => re.test(name(c))); if (own.length) return own; }
+  return root ? [root] : [];
+}
+/**
+ * Categoría de una fila del banco o de un movimiento: { id, whole, others }. whole: se sabe la categoría, pero no cuál de sus subcategorías. others: más candidatas para elegir.
+ * Primero las reglas de la familia, después lo que decidió antes con el mismo nombre y al final los conceptos conocidos.
+ */
+export function guess(row, { categories, tree, kinds, keys, firsts, rules, names }, only = null) {
+  const who = realPayee(row), all = plain(`${who} ${row.payee} ${row.text ?? ''} ${row.kind ?? ''}`), side = row.amount < 0 ? '-' : '+', key = payeeKey(who), kind = only ?? (row.amount < 0 ? 'expense' : 'income'), ok = id => id && (only ? kinds.get(id) === only : row.amount > 0 || kinds.get(id) === 'expense');
+  const rule = rules.find(r => all.includes(r.find) && ok(r.categoryId)), done = (id, others = []) => ({ id, whole: Boolean(id) && tree.isRoot(categories.find(c => c.id === id)) && tree.subs(id).length > 0, others: others.filter(x => x !== id) }); if (rule) return done(rule.categoryId);
+  const seen = firsts.get(side + key.split(' ')[0]), learned = [key && keys.get(side + key), seen?.size === 1 && [...seen][0]].find(ok), mcc = Number(row.mcc), list = categories.filter(c => c.kind === kind), known = kind === 'income' ? INCOMES : EXPENSES;
+  // Si antes solo se eligió la categoría, se busca la subcategoría dentro de ella.
+  const within = learned && tree.isRoot(categories.find(c => c.id === learned)) ? list.filter(c => tree.root(c.id) === learned) : list; if (learned && within.length < 2) return done(learned); if (learned && !tree.isRoot(categories.find(c => c.id === learned))) return done(learned);
+  const name = byName(all, within, tree, names), hit = (mcc && known.find(k => k.mcc?.some(([a, b]) => mcc >= a && mcc <= b))) || known.find(k => k.find.test(all)), fits = hit ? fitting(hit, within, tree) : [], pool = name.full ? name.best : fits.length ? fits : name.best, ids = pool.map(c => c.id), one = single(ids), above = single([...new Set(ids.map(id => tree.root(id)))]);
   // Con varias posibles en una misma categoría, al menos se acierta la categoría.
-  if (inside.length) return inside.length === 1 ? inside[0].id : main; const above = new Set(subs.map(c => tree.parent(c.id))); return subs.length === 1 ? subs[0].id : above.size === 1 ? [...above][0] : main;
+  return done(one ?? learned ?? above ?? null, [...ids, ...(seen ?? [])].filter(ok).slice(0, 5));
 }
+/** Solo la categoría propuesta, o null si no hay motivos para proponer ninguna. */
+export const suggest = (row, book) => guess(row, book).id;

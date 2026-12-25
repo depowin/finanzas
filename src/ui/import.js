@@ -1,6 +1,8 @@
 // Importar extractos: elegir archivo, indicar columnas si hace falta, revisar y guardar.
 import { html } from './html.js';
 import { button, money, sums, top } from './common.js';
+import { icon, TINT } from './drawings.js';
+import { chosenCategory } from './picker.js';
 import { formatMoney, moneyInput } from '../domain/money.js';
 import { formatDate, shortDate } from '../domain/dates.js';
 import { planImport } from '../import/match.js';
@@ -35,7 +37,7 @@ export function replan(s, imp) {
   const { date, cash, worth } = imp.start; imp.model = date ? startingAt(s.model, [imp.accountId, imp.investmentId], date) : s.model;
   imp.plan = planImport(imp.model, { statement: imp.statement, accountId: imp.accountId, investmentId: imp.investmentId || null, choices: imp.choices, tails });
   // Los que empiezan sin categoría se quedan en su grupo aunque se les ponga una: la lista no salta bajo el dedo.
-  imp.unsorted ??= new Set(imp.plan.rows.filter(r => r.state === 'new' && !r.what && !r.problem).map(r => r.n)); const ready = imp.plan.rows.filter(r => r.on);
+  imp.unsorted ??= new Set(imp.plan.rows.filter(r => r.state === 'new' && !r.what && !r.problem).map(r => r.n)); imp.vague ??= new Set(imp.plan.rows.filter(r => r.vague).map(r => r.n)); const ready = imp.plan.rows.filter(r => r.on);
   imp.count = ready.length; const made = ready.length ? importChanges(imp.model, imp.plan).changes : [];
   imp.begin = date ? beginAt(s.model, imp.statement, made, { date, accountId: imp.accountId, investmentId: imp.investmentId, typed: { cash, worth } }) : null;
   if (imp.begin) { imp.plan.account = { ...imp.plan.account, openingBalance: imp.begin.cash.opening }; imp.result = modelAfter(s.model, [...imp.begin.changes, ...made]); }
@@ -72,9 +74,20 @@ function columnsStep(s) {
 /** Columnas elegidas en el formulario. */
 export function columnsFrom(f) { const two = f.get('way') === 'two', at = k => f.get(k) === '' || f.get(k) === null ? undefined : Number(f.get(k)), out = { date: at('date'), payee: at('payee'), text: at('text'), balance: at('balance'), ...(two ? { debit: at('debit'), credit: at('credit') } : { amount: at('amount') }) }; return { columns: Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)), order: f.get('order'), decimal: f.get('decimal'), ok: out.date !== undefined && (two ? out.debit !== undefined && out.credit !== undefined : out.amount !== undefined) }; }
 
-function choicesFor(s, r) {
-  const cats = kind => s.tree.list(kind), accounts = s.accounts.filter(a => a.status === 'active' && a.id !== s.imp.accountId), out = r.row.amount < 0, item = (v, t) => html`<option value="${v}" ${v === r.what ? 'selected' : ''}>${t}</option>`, group = (name, list) => list.length > 0 && html`<optgroup label="${name}">${list}</optgroup>`;
-  return html`${item('', out ? 'Gasto sin categoría' : 'Ingreso sin categoría')}${group(out ? 'Gasto' : 'Ingreso', cats(out ? 'expense' : 'income').map(c => item(`c:${c.id}`, s.label(c.id))))}${r.state === 'new' && group('Es un pago o cobro previsto', s.imp.plan.candidates(r.row).map(t => item(`e:${t.id}`, `${t.description}, ${formatMoney(Math.abs(t.amount))}, ${shortDate(t.expectedDate || t.budgetDate)}`)))}${group('Entre cuentas propias', accounts.map(a => item(`t:${a.id}`, `${out ? 'Hacia' : 'Desde'} ${a.name}`)))}${!out && group('Devolución de un gasto', cats('expense').map(c => item(`r:${c.id}`, s.label(c.id))))}`;
+const BETWEEN_LOOK = { icon: 'interna', color: TINT.interna }, PLAN_LOOK = { icon: 'planificacion', color: TINT.interna };
+/** Qué puede ser una fila, para el selector: una categoría, un previsto, dinero entre cuentas o una devolución. */
+export function rowOptions(s, n) {
+  const r = s.imp.plan.rows.find(x => x.n === n), { row } = r, out = row.amount < 0, planned = r.state === 'new' ? s.imp.plan.candidates(row) : [], accounts = s.accounts.filter(a => a.status === 'active' && a.id !== s.imp.accountId);
+  return { kind: out ? 'expense' : 'income', value: r.what, title: s.imp.names?.get(n) ?? row.payee, note: `${formatMoney(row.amount)}, ${dayOf(s, row.date)}`, row, wrap: id => `c:${id}`, extras: [
+    { title: 'Es un pago o cobro previsto', look: PLAN_LOOK, items: planned.map(t => ({ value: `e:${t.id}`, label: t.description, note: `${formatMoney(Math.abs(t.amount))}, ${shortDate(t.expectedDate || t.budgetDate)}`, look: PLAN_LOOK })) },
+    { title: 'Es dinero entre vuestras cuentas', look: BETWEEN_LOOK, items: accounts.map(a => ({ value: `t:${a.id}`, label: `${out ? 'Hacia' : 'Desde'} ${a.name}`, look: BETWEEN_LOOK })) },
+    { title: 'Es la devolución de un gasto', look: BETWEEN_LOOK, items: out ? [] : s.tree.list('expense').map(c => ({ value: `r:${c.id}`, label: s.label(c.id), look: s.look(c.id) })) }] };
+}
+/** Lo elegido para una fila, en su botón. */
+function rowChoice(s, r) {
+  const [mode, id] = [r.what[0], r.what.slice(2)], say = (l, name, small) => html`<span class="tile" style="--t:${l.color}">${icon(l.icon)}</span><span><span>${name}</span>${small && html`<small class="dim">${small}</small>`}</span>${icon('right')}`;
+  if (mode === 't') return say(BETWEEN_LOOK, `${r.row.amount < 0 ? 'Hacia' : 'Desde'} ${s.accounts.find(a => a.id === id)?.name}`, 'Entre vuestras cuentas'); if (mode === 'r') return say(s.look(id), s.category(id)?.name, 'Devolución: reduce el gasto');
+  return chosenCategory(s, id || null, r.vague ? 'Falta la subcategoría' : '');
 }
 /** Si el extracto abarca más de un año, la fecha lleva el año. */
 const dayOf = (s, iso) => { const { from, to } = s.imp.statement; return from?.slice(0, 4) === to?.slice(0, 4) ? shortDate(iso) : formatDate(iso); };
@@ -84,7 +97,7 @@ function rowItem(s, r) {
     ${linked && html`<p class="linked">${linked}${t.amount !== undefined && r.state !== 'pair' && t.amount !== row.amount ? `. ${r.state === 'expected' ? 'Se preveían' : 'Se apuntó como'} ${formatMoney(Math.abs(t.amount))}` : ''}. ${button('No es el mismo', 'import-apart', { id: r.n, aria: `${name}: no es el mismo` }, 'link')}</p>`}
     ${r.before && html`<p class="linked">«${r.before.name}» empieza el ${formatDate(r.before.openingDate)} y su saldo ya cuenta con esto. No es ingreso ni gasto.</p>`}
     ${[r.problem, r.reason, row.doubt].filter(Boolean).map(x => html`<p class="linked neg">${x}.</p>`)}
-    ${!r.settled && html`<select data-what="${r.n}" aria-label="Qué es ${name}, ${formatMoney(row.amount)}">${choicesFor(s, r)}</select>`}</li>`;
+    ${!r.settled && html`<button type="button" class="catpick" data-do="pick-what" data-id="${r.n}" aria-haspopup="dialog" aria-label="Qué es ${name}, ${formatMoney(row.amount)}: ${s.label(r.what.slice(2)) ?? 'sin elegir'}">${rowChoice(s, r)}</button>`}</li>`;
 }
 const simpleRow = (s, r, note, action) => html`<li class="imp"><span class="what"><span>${r.row.payee}</span><small class="dim">${dayOf(s, r.row.date)}${note ? `. ${note}` : ''}</small></span><span class="num dim">${formatMoney(r.row.amount)}</span>${action}</li>`;
 
@@ -109,7 +122,7 @@ function review(s) {
   const head = html`${top('Importar', imp.name)}<div class="sheet">${s.notices}<section class="impto"><p class="lead">${moves(st.rows.length)}${st.from ? `, del ${formatDate(st.from)} al ${formatDate(st.to)}` : ''}</p><label>¿De qué cuenta es?<select id="import-account">${options([...(imp.accountId ? [] : [['', 'Elige la cuenta']]), ...active], imp.accountId)}</select></label>
     ${invests && imp.accountId && html`<label>Las compras de valores van a<select id="import-invest">${options([...(imp.investmentId ? [] : [['', sheet.length ? 'Elige la cuenta' : 'No hay ninguna cuenta de inversión']]), ...sheet], imp.investmentId)}</select></label>${!sheet.length && html`<p class="dim">Crea una de tipo «Inversión» en Cuentas y vuelve aquí. ${button('Añadir cuenta', 'account', {}, 'link')}</p>`}`}</section>`;
   if (!imp.accountId) return html`${head}<p class="lead">${button('Cancelar', 'import-cancel')}</p></div>`;
-  const { plan } = replan(s, imp), of = (...states) => plan.rows.filter(r => states.includes(r.state)).reverse(), fresh = of('new'), doubtful = fresh.filter(r => r.problem || r.row.doubt || r.moved), rest = fresh.filter(r => !doubtful.includes(r)), unsorted = rest.filter(r => imp.unsorted.has(r.n)), sorted = rest.filter(r => !imp.unsorted.has(r.n)), linked = of('join', 'expected', 'pair'), known = of('known'), early = of('skip').filter(r => r.early), skipped = of('skip').filter(r => !r.early), gap = imp.after === null ? 0 : imp.after - st.closing, short = st.possible;
+  const { plan } = replan(s, imp), of = (...states) => plan.rows.filter(r => states.includes(r.state)).reverse(), fresh = of('new'), doubtful = fresh.filter(r => r.problem || r.row.doubt || r.moved), rest = fresh.filter(r => !doubtful.includes(r)), unsorted = rest.filter(r => imp.unsorted.has(r.n)), vague = rest.filter(r => !imp.unsorted.has(r.n) && imp.vague.has(r.n)), sorted = rest.filter(r => !imp.unsorted.has(r.n) && !imp.vague.has(r.n)), linked = of('join', 'expected', 'pair'), known = of('known'), early = of('skip').filter(r => r.early), skipped = of('skip').filter(r => !r.early), gap = imp.after === null ? 0 : imp.after - st.closing, short = st.possible;
   const group = (key, title, note, list) => { const n = imp.show[key] ?? PAGE; return list.length > 0 && html`<section class="after"><h2>${title} <span class="dim">(${list.length})</span></h2>${note && html`<p class="dim lead">${note}</p>`}<ul class="rows">${list.slice(0, n).map(r => rowItem(s, r))}</ul>${list.length > n && button(`Ver ${Math.min(PAGE, list.length - n)} más`, 'import-more', { id: key })}</section>`; };
   const block = check.possible && !check.ok;
   return html`${head}${history(s, early)}
@@ -119,7 +132,8 @@ function review(s) {
       ${st.warn && html`<p class="note-line">${st.warn}</p>`}${st.unread.length > 0 && html`<details><summary>${count(st.unread.length, 'línea sin entender', 'líneas sin entender')}</summary><ul class="unread">${st.unread.slice(0, 40).map(t => html`<li>${t}</li>`)}</ul></details>`}</section>
     ${!fresh.length && !linked.length && html`<p class="empty">${early.length ? `De momento no se guardará nada: ${known.length ? 'lo demás está ya registrado' : `todo es de antes del ${formatDate(plan.account.openingDate)}`}.` : `No hay nada nuevo en este archivo: ${known.length ? 'todo está ya registrado' : 'ningún movimiento se puede guardar'}.`}</p>`}
     ${group('doubt', 'Revisa estos', '', doubtful)}
-    ${group('unsorted', 'Sin categoría', html`Al elegir una, se aplica a los que tienen el mismo nombre y se recordará la próxima vez. Si falta alguna, créala en <a href="#categorias">Categorías</a> y vuelve: esta revisión te espera aquí.`, unsorted)}
+    ${group('unsorted', 'Asígnalos tú', 'La app no los reconoce. Al elegir una categoría, se aplica a los que tienen el mismo nombre y se recordará la próxima vez.', unsorted)}
+    ${group('vague', 'Falta la subcategoría', 'La app sabe la categoría, pero no cuál de sus subcategorías. Puedes dejarlos así.', vague)}
     ${group('linked', 'Se unen a lo que ya teníais', 'No se duplican: cada uno queda confirmado con la fecha y el importe del banco.', linked)}
     ${group('sorted', 'Con categoría propuesta', '', sorted)}
     ${plan.missing.length > 0 && html`<section class="after"><h2>Anotado que no está en el extracto <span class="dim">(${plan.missing.length})</span></h2><p class="dim lead">Puede que el banco aún no lo haya cargado, que sea de otra cuenta o que sobre. Si es un ajuste de saldo y el extracto ya trae lo que faltaba, bórralo.</p><ul class="rows">${plan.missing.slice(0, 40).map(t => html`<li class="mov"><button type="button" data-do="movement" data-id="${s.shown(t)}" aria-haspopup="dialog"><span></span><span class="what"><span>${t.description}</span><small class="dim">${shortDate(t.bankDate)}</small></span>${money(t.amount)}</button></li>`)}</ul></section>`}

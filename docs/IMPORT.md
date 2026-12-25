@@ -39,9 +39,25 @@ Cada cuenta empieza el día de su saldo inicial. Si el extracto trae movimientos
 - **Antes de guardar** se ve cómo quedan las dos cuentas y «Disponible hoy».
 - No se puede empezar dentro de un mes cerrado. «Deshacer» devuelve también las fechas y los saldos iniciales.
 
-## Categoría propuesta
+## Asignación automática de categoría
 
-Por orden: reglas de la familia (Categorías), la última categoría dada al mismo nombre, el código de comercio si el archivo lo trae y palabras conocidas. Con las palabras conocidas se propone la subcategoría cuando solo hay una que encaje; con varias en la misma categoría, esa categoría. Si nada encaja, queda sin categoría.
+Sirve igual al importar, al anotar a mano y para lo que ya está guardado. La hace `src/import/classify.js`, en el dispositivo, por este orden:
+
+1. **Reglas de la familia** (Categorías, «Asignación automática»). Mandan sobre todo lo demás.
+2. **Lo que se eligió la última vez para el mismo nombre.** Si solo se eligió la categoría, busca la subcategoría dentro de ella y nunca la cambia por otra.
+3. **El nombre de una categoría escrito en el movimiento.**
+4. **Comercios y conceptos habituales** (`src/import/known.js`), por el código de comercio si el archivo lo trae o por el texto. La lista no contiene categorías: dice qué nombres de categoría encajan, y se buscan entre las de la familia.
+
+Si varias subcategorías encajan por igual, propone la categoría y avisa de que falta la subcategoría. Si nada encaja, queda sin categoría.
+
+**Al revisar una importación** van primero los que no reconoce («Asígnalos tú») y después los que no tienen subcategoría («Falta la subcategoría»). Lo elegido se aplica a los del mismo nombre.
+
+**Lo ya guardado** se ordena en «Asignar categorías» (`#asignar`), al que se llega desde el aviso «N movimientos sin categoría» de Inicio y Movimientos:
+
+- Los movimientos se juntan por nombre. Los reconocidos vienen marcados con su propuesta; los demás esperan a que alguien elija.
+- También propone la subcategoría a los que solo tienen la categoría. No propone cambiar de categoría a ninguno.
+- Nada se guarda sin pulsar «Guardar». Solo cambia la categoría: ni importes, ni fechas, ni mes.
+- No aparecen los de meses cerrados ni los que ya se proponen como dinero entre cuentas propias.
 
 ## Maquetas de PDF
 
