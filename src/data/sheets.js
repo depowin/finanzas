@@ -11,8 +11,12 @@ const cell = v => v === null || v === undefined ? {} : { userEnteredValue: typeo
 
 export const whoAmI = async call => { const { user } = await call(`${DRIVE}/about?fields=user(displayName,emailAddress)`); return { name: user.displayName || user.emailAddress, email: user.emailAddress }; };
 
+// Forma con la que se guarda la copia del dispositivo. Si el modelo cambia, la copia antigua no sirve y se lee de Google.
+const SHAPE = JSON.stringify([SCHEMA_VERSION, Object.keys(TABLES).map(t => [t, columns(t)])]);
+
 export class SheetsProvider extends DataProvider {
-  constructor({ call, documentId, ...rest }) { super(rest); this.call = call; this.documentId = documentId; }
+  /** onLoad se llama cada vez que hay datos recién leídos. */
+  constructor({ call, documentId, onLoad = () => {}, ...rest }) { super(rest); Object.assign(this, { call, documentId, onLoad, opened: false, loadedAt: 0 }); }
   url(path = '') { return `${SHEETS}/${encodeURIComponent(this.documentId)}${path}`; }
 
   /** Crea en el Drive de quien entra un documento privado con todas las hojas. */
@@ -38,8 +42,17 @@ export class SheetsProvider extends DataProvider {
     if (this.capabilities.canEdit) {
       if (!v) { if (Object.values(this.rows).some(r => r.length) || this.damaged.length) throw new AppError('Al documento le falta su configuración. Recupérala desde el historial de versiones de Google.'); await this.seed(user); } else if (user && !this.list('Users').some(u => u.email === user.email)) await this.save('Users', user);
     }
-    return this;
+    this.opened = true; return this;
   }
+  /** Lo que hace falta para volver a mostrar los datos sin preguntar a Google. */
+  snapshot() { const { documentId, loadedAt, capabilities, sheetIds, headers, rows, damaged } = this; return { shape: SHAPE, documentId, loadedAt, capabilities, sheetIds, headers: { ...headers }, rows: { ...rows }, damaged }; }
+  /** Proveedor con lo guardado en una copia, o null si la copia no sirve. Puede estar atrasado: antes de guardar hay que llamar a refresh. */
+  static restore(kept, options) {
+    if (kept?.shape !== SHAPE) return null; const { documentId, loadedAt, capabilities, sheetIds, headers, rows, damaged } = kept, p = new SheetsProvider({ ...options, documentId });
+    Object.assign(p, { loadedAt, capabilities, sheetIds, headers, rows, damaged }); p.refold(); return p;
+  }
+  /** Trae lo que hay ahora en Google. La primera vez tras abrir una copia comprueba también el acceso y la versión del documento. */
+  refresh(user) { return this.opened ? this.load() : this.open(user); }
   async getCapabilities() {
     const f = await this.call(`${DRIVE}/files/${encodeURIComponent(this.documentId)}?fields=ownedByMe,trashed,capabilities(canEdit)&supportsAllDrives=true`);
     if (f.trashed) throw new AccessError('El documento está en la papelera de Google Drive.');
@@ -55,7 +68,7 @@ export class SheetsProvider extends DataProvider {
       this.headers[table] = header; this.rows[table] = [];
       body.forEach((cells, n) => { if (!cells.some(c => c !== '')) return; try { this.rows[table].push(decode(table, header, cells)); } catch { this.damaged.push({ table, row: n + 2 }); } });
     });
-    this.refold(tables); return this;
+    this.refold(tables); if (tables.length === Object.keys(TABLES).length) this.loadedAt = this.now().getTime(); this.onLoad(this); return this;
   }
   /** Una sola petición: Google la aplica completa o no la aplica. Después se relee para confirmarlo y ver cambios ajenos. */
   async write(rows, commitId) {

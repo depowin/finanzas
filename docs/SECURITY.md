@@ -12,8 +12,9 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 
 | Dato | Dónde |
 | --- | --- |
-| Token de Google | Solo en una variable; desaparece al recargar, cerrar o salir. Por eso el gesto de tirar hacia abajo actualiza los datos sin recargar la página |
-| Datos financieros | Solo en memoria |
+| Token de Google | Solo en una variable; desaparece al recargar, cerrar o salir. No va en la copia. Por eso el gesto de tirar hacia abajo actualiza los datos sin recargar la página |
+| Copia de las cuentas | En IndexedDB, sin cifrar, para abrir la app sin esperar a Google. Lleva todo el documento, con su historial. Se borra con «Cerrar sesión», «Desvincular», «Cambiar de documento» o «Borrar» en Configuración, y si Google responde que la cuenta ya no tiene acceso. Se puede dejar de guardar |
+| Correo de la cuenta con la que se entró | `localStorage`. Se le pasa a Google para que no vuelva a preguntar la cuenta. No da acceso a nada y se borra con «Cerrar sesión» |
 | Identificador del documento y modo claro u oscuro | `localStorage`; no son sensibles |
 | Extractos y fotos de recibos | Solo en memoria mientras se revisan. No se envían a ningún servicio, salvo los extractos en PDF que se guarden en Drive |
 | Archivos llegados con «Compartir» | En una caja de la caché del navegador, sin cifrar, hasta que se abren, se descartan o se cierra la sesión. Si nadie los abre, se borran al abrir la app pasado un día |
@@ -21,6 +22,12 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 | Lo apuntado con «Anotar» | En una caja de la caché del navegador, sin cifrar, hasta que llega al buzón o se abre la app en ese dispositivo. Se ve sin iniciar sesión solo la última nota, recién hecha |
 | Clave del dispositivo para el buzón | En la misma caja. Solo permite añadir notas y se anula desde Configuración |
 | Código de la app y bibliotecas | Caché del navegador, para abrir sin conexión |
+
+## Abrir con la copia
+
+La app se abre con la copia y no habla con Google hasta que alguien guarda o actualiza. Entonces pide el permiso, vuelve a leer el documento y comprueba el acceso antes de escribir nada. Si otra persona cambió entretanto lo que se iba a guardar, avisa y no lo pisa. Mientras se ve la copia, el botón de actualizar dice de cuándo son los datos.
+
+Quien coja el móvil desbloqueado ve las cuentas sin más pasos. Antes le bastaba un toque, porque la sesión de Google ya está abierta en el móvil. La protección es el bloqueo de pantalla.
 
 ## Extractos en Drive
 
@@ -54,7 +61,8 @@ Son opcionales ([cómo funcionan](MAILBOX.md)). Permiten apuntar sin iniciar ses
 ## Riesgos que quedan
 
 - **Quien pueda cambiar este repositorio puede cambiar la app** y leer los datos de quien entre. Activa la verificación en dos pasos en GitHub y no des acceso de escritura a nadie más.
-- **Origen compartido.** Las demás páginas de `depowin.github.io` comparten origen con esta. Un fallo en una de ellas podría afectar a la app. Antes de usar datos reales hay que decidir si se separa en su propia dirección.
+- **Origen compartido.** Las demás páginas de `depowin.github.io` comparten origen con esta. Un fallo en una de ellas podría leer la copia guardada en el dispositivo o usar la sesión abierta. Al guardar la copia (25.12.2026) solo hay otra página publicada, de la misma persona, sin código de terceros salvo el de Google. Antes de publicar otra, o de dar a alguien permiso para cambiarla, hay que mover la app a su propia dirección.
+- **Caché compartida.** Otra página de la misma dirección puede vaciar la caché del navegador. La copia no está ahí, pero sí los archivos recibidos y lo apuntado con «Anotar» que aún no ha salido.
 - La copia de seguridad descargada no va cifrada.
 - Otra web podría enviar un archivo a la dirección de «Compartir». Solo conseguiría que la app ofrezca un formulario por revisar: no puede leer nada ni guardar sin que alguien pulse «Guardar».
 - Quien tenga el móvil desbloqueado puede anotar gastos falsos con «Anotar». No ve las cuentas, y cada movimiento dice en sus notas que se apuntó así.
@@ -62,7 +70,7 @@ Son opcionales ([cómo funcionan](MAILBOX.md)). Permiten apuntar sin iniciar ses
 
 ## Procedimientos
 
-- **Retirar a una persona:** quita su acceso en Drive, al documento y a la carpeta de los extractos. Conserva lo que ya hubiera descargado. Si hay buzón, deja de usarlo en Configuración, borra su proyecto en Apps Script y crea otro: así la clave que conocía deja de valer.
-- **Móvil perdido:** cierra la sesión de ese dispositivo desde la cuenta de Google y quítalo en Configuración, «Anotar sin entrar». Si tenía Telegram, quita también ese Telegram.
+- **Retirar a una persona:** quita su acceso en Drive, al documento y a la carpeta de los extractos. Conserva lo que ya hubiera descargado y la copia de su dispositivo, que se borra cuando intente actualizar. Si hay buzón, deja de usarlo en Configuración, borra su proyecto en Apps Script y crea otro: así la clave que conocía deja de valer.
+- **Móvil perdido:** la copia de las cuentas sigue en él, protegida solo por el bloqueo de pantalla: bloquéalo o bórralo a distancia desde Google (Encontrar mi dispositivo). Cierra la sesión de ese dispositivo desde la cuenta de Google y quítalo en Configuración, «Anotar sin entrar». Si tenía Telegram, quita también ese Telegram.
 - **Sospecha sobre la app:** «Desvincular» en Configuración, o retirar el permiso en la cuenta de Google.
 - **Secreto subido por error:** anúlalo en su origen. Borrarlo del repositorio no basta, porque queda en el historial.

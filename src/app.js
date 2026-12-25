@@ -3,8 +3,10 @@ import * as auth from './auth/google.js';
 import { googleApi } from './data/google-api.js';
 import { SheetsProvider, whoAmI } from './data/sheets.js';
 import { AccessError, AppError, NetworkError, SessionError } from './data/errors.js';
+import { ifUnseen, view as viewOf } from './data/unseen.js';
+import { eraseCopy, keeps, readCopy, setKeeps, writeCopy } from './data/device.js';
 import { formatMoney, moneyInput, parseMoney } from './domain/money.js';
-import { formatDate, today } from './domain/dates.js';
+import { asOf, formatDate, today } from './domain/dates.js';
 import { buildModel, readData } from './domain/model.js';
 import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
@@ -60,8 +62,10 @@ import { newest, registerNotes } from './usecases/notes.js';
 // Otra web no puede incrustar la app en un marco para engañar a quien la usa.
 if (self !== top) { document.body.textContent = 'Abre la app directamente en su dirección.'; throw new Error('Incrustada'); }
 
-const DOC = 'finanzas.documento';
-const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
+/** Un dato que recuerda este dispositivo. */
+const slot = key => ({ get: () => { try { return localStorage.getItem(key); } catch { return null; } }, set: x => { try { if (x) localStorage.setItem(key, x); else localStorage.removeItem(key); } catch { /* sin almacenamiento */ } } });
+// account es el correo con el que se entró: Google lo usa para no volver a preguntar la cuenta. No da acceso a nada.
+const remembered = slot('finanzas.documento'), account = slot('finanzas.cuenta');
 Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
@@ -91,7 +95,7 @@ function draw(focus) {
   if (noting()) return;
   const main = $('#main'), inside = Boolean(state.data), [name, id = ''] = location.hash.slice(1).split('/'); view = Object.hasOwn(VIEWS, name) ? name : 'inicio';
   document.body.classList.toggle('outside', !inside);
-  if (!inside) { s = null; render(main, state.user ? link(state) : gate(state)); }
+  if (!inside) { s = null; render(main, state.user ? link(state) : gate({ ...state, account: account.get(), keeps: keeps() })); }
   else {
     prepare(); if (id !== memory.accountId) Object.assign(memory, { accountId: id, months: 4 });
     // Una cuenta se abre en #cuenta/<id>. Si ya no existe, se vuelve a la lista.
@@ -100,36 +104,55 @@ function draw(focus) {
     main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section, s)); render($('#tabs'), tabs(section, s.canEdit));
     mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience(); if (view === 'configuracion') askMailbox();
   }
-  still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+  paintAge(); still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
+/** Mientras se ve la copia del dispositivo, el botón de actualizar dice de cuándo es. */
+function paintAge() { const p = state.data, old = p && !p.opened, b = $('#refresh'), t = old ? asOf(p.loadedAt) : ''; $('span', b).textContent = t && `Datos ${t}`; b.classList.toggle('old', Boolean(old)); b.setAttribute('aria-label', old ? `Actualizar. Se ven los datos ${t}` : 'Actualizar datos'); }
 const paintChart = () => { const c = $('svg.chart'); if (c && s) drawChart(c, s.points()); };
 function paintTheme() { const b = $('#mode'), t = isDark() ? 'Modo claro' : 'Modo oscuro'; render(b, html`${icon(isDark() ? 'sun' : 'moon')}<span>${t}</span>`); b.setAttribute('aria-label', t); }
 
-/** Pide volver a entrar sin cerrar el formulario que haya debajo. */
-function renew() {
-  const d = $('#auth'); render(d, reauth(state.user.email)); d.showModal();
+/** Pide permiso a Google sin cerrar el formulario que haya debajo. Si viene de un toque, su ventana se abre ya; si no, el navegador la bloquearía y hace falta otro toque. */
+async function renew() {
+  const { email } = state.user; let problem = '';
+  const again = async () => { if (!state.ready) { await auth.prepare(); state.ready = true; } await auth.signIn({ email }); if ((await whoAmI(call)).email !== email) { auth.signOut(); throw new AppError(`Elige la misma cuenta: ${email}.`); } later = true; };
+  if (navigator.userActivation?.isActive) try { return await again(); } catch (e) { problem = explain(e); }
+  const d = $('#auth'); render(d, reauth(email, problem)); d.showModal();
   return new Promise((ok, ko) => {
-    const done = f => { d.onclick = d.oncancel = null; d.close(); f(); }, no = () => done(() => ko(new SessionError('No se ha guardado: la sesión ha caducado.')));
+    const done = f => { d.onclick = d.oncancel = null; d.close(); f(); }, no = () => done(() => ko(new SessionError('No se ha guardado ni actualizado: falta el permiso de Google.')));
     d.oncancel = e => { e.preventDefault(); no(); };
     d.onclick = async e => {
       const a = e.target.closest('[data-auth]')?.dataset.auth; if (a === 'no') no(); if (a !== 'go') return;
-      try { await auth.signIn({ email: state.user.email }); if ((await whoAmI(call)).email !== state.user.email) { auth.signOut(); throw new AppError(`Elige la misma cuenta: ${state.user.email}.`); } done(ok); } catch (err) { $('#auth-error').textContent = explain(err); }
+      try { await again(); done(ok); } catch (err) { $('#auth-error').textContent = explain(err); }
     };
   });
 }
 /** Ejecuta algo que habla con Google; si la sesión caducó, la renueva y lo repite una vez. */
 async function withSession(fn) { if (auth.getToken()) try { return await fn(); } catch (e) { if (!(e instanceof SessionError)) throw e; } await renew(); return fn(); }
 
-async function openDocument(id) {
-  const p = new SheetsProvider({ call, documentId: id, author: state.user.email }); await p.open(state.user); enter(p);
-}
-function enter(p) { state.data = p; state.invited = null; state.loadedAt = Date.now(); remembered.set(p.documentId); memory = fresh(); s = null; stale = false; }
-function leave() { auth.signOut(); discard(); Object.assign(state, { user: null, data: null, error: '', busy: '', shared: [] }); s = null; memory = fresh(); form = null; document.querySelectorAll('dialog[open]').forEach(d => { d.close(); render(d, ''); }); history.replaceState(null, '', location.pathname); draw(true); }
+/** Guarda en el dispositivo lo que se acaba de leer, si es el documento que se está usando. */
+const keep = p => { if (state.data === p && keeps()) writeCopy({ ...p.snapshot(), user: state.user }); };
+/** Trae lo que hay ahora en el documento. Si Google ya no deja leerlo, tampoco se queda la copia. */
+async function reload() { try { await state.data.refresh(state.user); stale = false; state.loadedAt = Date.now(); } catch (e) { if (e instanceof AccessError) await eraseCopy(); throw e; } }
+/** Lo que hay en pantalla puede estar atrasado: antes de cambiar algo se relee. */
+async function catchUp() { if (stale) { await reload(); prepare(); } }
 
+async function openDocument(id) {
+  const p = new SheetsProvider({ call, documentId: id, author: state.user.email, onLoad: keep }); await p.open(state.user); enter(p); keep(p); account.set(state.user.email);
+}
+function enter(p) { state.data = p; state.invited = null; state.loadedAt = p.loadedAt; remembered.set(p.documentId); memory = fresh(); s = null; stale = !p.opened; }
+/** Abre lo guardado en este dispositivo, sin pasar por Google. */
+async function openKept() {
+  if (state.invited || !keeps() || !remembered.get()) return; const kept = await readCopy(); if (kept?.documentId !== remembered.get() || !kept.user?.email) return;
+  const p = SheetsProvider.restore(kept, { call, author: kept.user.email, onLoad: keep }); if (p) { state.user = kept.user; enter(p); }
+}
+function leave() { auth.signOut(); eraseCopy(); account.set(null); discard(); Object.assign(state, { user: null, data: null, error: '', busy: '', shared: [] }); s = null; memory = fresh(); form = null; document.querySelectorAll('dialog[open]').forEach(d => { d.close(); render(d, ''); }); history.replaceState(null, '', location.pathname); draw(true); }
+
+/** Sin documento y sin permiso de Google no se puede elegir otro: se empieza por entrar. */
+function forgetUser() { if (!auth.getToken()) state.user = null; }
 async function enterWithGoogle(choose) {
   state.error = '';
   // La ventana de Google se abre dentro del toque, antes de cualquier espera.
-  const opened = auth.signIn({ choose }); state.busy = 'Entrando…'; draw();
+  const opened = auth.signIn({ choose, email: choose ? null : account.get() }); state.busy = 'Entrando…'; draw();
   await opened; state.user = await whoAmI(call);
   const id = state.invited || remembered.get();
   if (id) try { await openDocument(id); } catch (e) { if (!(e instanceof AccessError)) throw e; if (!state.invited) state.error = 'Esta cuenta no puede abrir el documento que recuerda este dispositivo. Si te lo han compartido, elígelo de nuevo.'; }
@@ -137,14 +160,16 @@ async function enterWithGoogle(choose) {
 
 const ACTIONS = {
   in: () => step(() => enterWithGoogle(false)), other: () => step(() => enterWithGoogle(true)),
-  create: () => step(async () => enter(await SheetsProvider.create({ call, user: state.user })), 'Creando el documento…'),
+  create: () => step(async () => { const p = await SheetsProvider.create({ call, user: state.user, onLoad: keep }); enter(p); keep(p); account.set(state.user.email); }, 'Creando el documento…'),
   pick: () => step(async () => { const id = await auth.pickDocument(state.invited); if (id) { state.busy = 'Abriendo el documento…'; draw(); await openDocument(id); } }, 'Esperando a Google…'),
   noinvite: () => { state.invited = null; draw(); },
   out: leave, revoke: async () => { if (!auth.getToken()) await renew(); await auth.revoke(); remembered.set(null); leave(); say('Permiso retirado. El documento sigue en Google Drive.'); },
-  change: () => { state.data = null; remembered.set(null); history.replaceState(null, '', location.pathname); draw(true); },
-  refresh: async () => { await withSession(() => state.data.load()); state.loadedAt = Date.now(); stale = false; keepScroll(); say('Datos actualizados'); collect(); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
+  change: () => { state.data = null; eraseCopy(); forgetUser(); remembered.set(null); history.replaceState(null, '', location.pathname); draw(true); },
+  'copy-off': async () => { if (!confirm('¿Borrar la copia de este dispositivo? Cada vez que abras la app habrá que entrar con Google.')) return; setKeeps(false); await eraseCopy(); say('Copia borrada'); keepScroll(); },
+  'copy-on': () => { setKeeps(true); keep(state.data); say('Este dispositivo guardará una copia'); keepScroll(); },
+  refresh: async () => { await withSession(reload); keepScroll(); say('Datos actualizados'); collect(); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
   invite: async () => { const url = `${location.origin}${location.pathname}#doc=${state.data.documentId}`; try { await navigator.clipboard.writeText(url); say('Enlace copiado'); } catch { prompt('Copia este enlace:', url); } },
-  export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(state.data.exportAll(), null, 1)], { type: 'application/json' })); a.download = `finanzas-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
+  export: async () => { if (stale) await withSession(catchUp); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(state.data.exportAll(), null, 1)], { type: 'application/json' })); a.download = `finanzas-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
   resolve: b => act(() => state.data.resolve(b.dataset.table, b.dataset.id, b.dataset.commit), 'Resuelto'),
   add: b => {
     if (!s.accounts.some(a => a.status === 'active')) { openForm('account', {}); return say('Añade primero una cuenta.'); }
@@ -152,7 +177,8 @@ const ACTIONS = {
   },
   movement: b => { const t = s.find(b.dataset.id); if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
   skip: b => { const t = s.find(b.dataset.id); return confirm(`¿Quitar «${t.description}» de lo previsto esta vez?`) && change(() => skipOccurrence(t), 'Quitado de lo previsto'); },
-  'noted-ok': () => change(() => notedDone(s.model, s.noted.map(x => x.t.id)), 'Repasado'),
+  // Solo lo que se estaba viendo: al releer pueden llegar anotaciones nuevas.
+  'noted-ok': () => { const seen = s.noted.map(x => x.t.id); return change(() => notedDone(s.model, seen), 'Repasado'); },
   'delete-movement': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Borrar la transferencia en las dos cuentas?' : `¿Borrar «${t.description}»?`) && change(() => deleteMovement(s.model, t.id), 'Movimiento borrado', true); },
   'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
@@ -197,7 +223,8 @@ const ACTIONS = {
   'due-paid': b => { const [id, from] = b.dataset.id.split(' '); return change(() => markPaid(s.model, id, [from]), 'Marcado como pagado'); }, 'due-unpaid': b => { const [id, from] = b.dataset.id.split(' '); return change(() => unmarkPaid(s.model, id, from), 'Marca quitada'); },
   'due-remove': b => confirm('¿Quitar este registro? Sus pagos seguirán entre los gastos.') && change(() => removeDue(s.model, b.dataset.id), 'Registro quitado'),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
-  'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
+  // Cerrar un mes parte de cifras al día.
+  'close-period': async () => { if (stale) { await withSession(catchUp); keepScroll(); } openForm('close-period', {}); }, reopen: b => openForm('reopen', { index: +b.dataset.id }),
   'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
   'delete-category-rule': b => { const r = state.data.get('CategoryRules', b.dataset.id); return confirm(`¿Borrar la regla de «${r.pattern}»?`) && change(() => [{ table: 'CategoryRules', op: 'delete', record: r }], 'Regla borrada'); },
   'import-cancel': () => { memory.imp = null; draw(true); },
@@ -222,7 +249,7 @@ const ACTIONS = {
   // Anotar sin entrar en Google
   note: b => { const x = memory.stuck.find(o => o.note.id === b.dataset.id); if (x) openNoteForm(x); },
   'drop-note': b => confirm('¿Descartar esta nota? No se añadirá a las cuentas.') && act(async () => { const x = memory.stuck.find(o => o.note.id === b.dataset.id), mail = savedMailbox(s.config); await box.drop([x.note]); if (mail?.url) await ask(mail, 'drop', { notes: [{ id: x.note.id, n: x.note.n }] }); memory.stuck = memory.stuck.filter(o => o !== x); }, 'Nota descartada'),
-  mailbox: async () => { const { key = secret(), url = '' } = savedMailbox(s.config) ?? {}, read = async f => { const r = await fetch(f); if (!r.ok) throw new NetworkError('No se ha podido preparar el código. Comprueba la conexión.'); return r.text(); }; openForm('mailbox', { key, url, scripts: { on: await makeScript({ key, telegram: true, read }), off: await makeScript({ key, telegram: false, read }) } }); },
+  mailbox: async () => { if (stale) { await withSession(catchUp); keepScroll(); } const { key = secret(), url = '' } = savedMailbox(s.config) ?? {}, read = async f => { const r = await fetch(f); if (!r.ok) throw new NetworkError('No se ha podido preparar el código. Comprueba la conexión.'); return r.text(); }; openForm('mailbox', { key, url, scripts: { on: await makeScript({ key, telegram: true, read }), off: await makeScript({ key, telegram: false, read }) } }); },
   'mailbox-copy': () => { const { key, scripts } = form.data, code = scripts[$('#form').elements.telegram.checked ? 'on' : 'off'], tell = t => { const p = $('#copied'); if (p) p.textContent = t; }; return busy(async () => {
     // La clave se guarda ya en el documento: si se cierra esto a medias, el código pegado sigue valiendo.
     try { await navigator.clipboard.writeText(code); tell('Copiado'); } catch { const box = $('#script'); box.hidden = false; box.value = code; box.select(); tell('Copia este texto entero'); }
@@ -239,10 +266,10 @@ const ACTIONS = {
 async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) { await receive(); collect(); } }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
-function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
+function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null, seen: viewOf(state.data) }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
 /** Abre el selector de categorías. Las que se crean ahí se guardan en el momento, para poder elegirlas. */
 const pickFor = (options, value = options.value) => pickCategory(() => s, { ...options, value, create: async ({ name, kind, parentId }) => {
-  const record = { id: newId(), name, kind, parentId }; if (stale) { await withSession(() => state.data.load()); stale = false; keepScroll(); } const same = sameName(s.model, record); if (same) return same.id;
+  const record = { id: newId(), name, kind, parentId }; if (stale) { await withSession(reload); keepScroll(); } const same = sameName(s.model, record); if (same) return same.id;
   try { await withSession(() => state.data.commit(saveCategory(s.model, record))); } catch (e) { if (e instanceof NetworkError) stale = true; throw e instanceof AppError ? e : new AppError(explain(e)); } keepScroll(); return record.id;
 } });
 /** Propone categoría mientras se escribe el movimiento, hasta que la persona elija una. */
@@ -280,7 +307,7 @@ function showTotals(fields, f) {
 /** Guarda, vuelve a dibujar y avisa. Tras un fallo de red, primero relee por si el cambio sí llegó. */
 async function store(fn, message, moved) {
   const before = freeLevel(s.model.result(s.model.current));
-  await withSession(async () => { if (stale) { await state.data.load(); stale = false; prepare(); } try { await fn(); } catch (e) { if (e instanceof NetworkError) stale = true; throw e; } });
+  await withSession(async () => { await catchUp(); try { await fn(); } catch (e) { if (e instanceof NetworkError) stale = true; throw e; } });
   $('#dlg').close(); keepScroll();
   const r = s.model.result(s.model.current), at = view === 'inicio' && pagerIndex() === s.model.current; if (moved && at) pour(before, freeLevel(r));
   say(moved ? `${message}. Disponible hoy: ${formatMoney(r.available)}` : message);
@@ -296,10 +323,10 @@ function pointOut(e) {
 function settled() { $('.trouble')?.remove(); $('#form [aria-invalid]')?.removeAttribute('aria-invalid'); }
 async function busy(fn) {
   const box = $('#dlg').open ? $('#dlg') : $('#main'), buttons = [...box.querySelectorAll('button:not(:disabled)')], error = $('#dlg').open && $('#form-error'); buttons.forEach(b => { b.disabled = true; }); if (error) error.textContent = ''; $('.trouble')?.remove(); $('[aria-invalid]')?.removeAttribute('aria-invalid');
-  try { await fn(); } catch (e) { if (error) { if (!pointOut(e)) error.textContent = explain(e); } else say(explain(e)); if (state.data) keepScroll(); } finally { buttons.forEach(b => { b.disabled = false; }); }
+  try { await fn(); } catch (e) { if (error) { if (!pointOut(e)) error.textContent = explain(e); } else say(explain(e)); if (state.data) keepScroll(); } finally { buttons.forEach(b => { b.disabled = false; }); if (later) collect(); }
 }
 const act = (fn, message, moved) => busy(() => store(fn, message, moved));
-const change = (changes, message, moved) => act(() => state.data.commit(changes()), message, moved);
+const change = (changes, message, moved) => { const seen = viewOf(state.data); return act(() => state.data.commit(ifUnseen(state.data, seen, changes(), 'Otra persona lo ha cambiado mientras tanto. Ya ves lo último: compruébalo y repite.')), message, moved); };
 const erase = (table, id, message) => { const x = state.data.get(table, id); return confirm(`¿Borrar «${x.name}»?`) && change(() => [{ table, op: 'delete', record: x }], message); };
 
 /** Lo llegado con «Compartir» espera en el dispositivo hasta que hay sesión, documento y una cuenta donde anotarlo. */
@@ -325,7 +352,7 @@ async function collect() {
     } catch (e) { mine.mail = failed(e); if (memory === mine && view === 'configuracion' && !$('dialog[open]')) keepScroll(); }
     const notes = newest([...here, ...there]); if (!notes.length) { if (mine.stuck.length) { mine.stuck = []; if (memory === mine && !$('dialog[open]')) keepScroll(); } return; }
     // Otra persona puede haberlas pasado ya: se mira el documento como está ahora.
-    await data.load(); if (state.data !== data) return; state.loadedAt = Date.now(); const { model, book, accounts } = screen({ provider: data, user: state.user, model: buildModel(readData(data), today()), memory });
+    await data.refresh(state.user); if (state.data !== data) return; state.loadedAt = Date.now(); const { model, book, accounts } = screen({ provider: data, user: state.user, model: buildModel(readData(data), today()), memory });
     const r = registerNotes(model, notes, { rowOf: id => data.state.Transactions.current.get(id), account: usual({ accounts, lastAccount: null }), book, me: state.user.name }); if (r.changes.length) await data.commit(r.changes);
     await box.drop(r.done); if (there.length) await ask(mail, 'drop', { notes: r.done.map(({ id, n }) => ({ id, n })) }).catch(() => { /* la próxima vez se verá que ya están */ });
     if (memory !== mine) return; mine.stuck = r.stuck; if (there.length) mine.mail = null; if (!$('dialog[open]')) keepScroll(); const lost = r.added.length === 1 && r.added[0].unknown.category; if (r.added.length) say(`${r.added.length === 1 ? `Anotado: ${r.added[0].description}, ${formatMoney(r.added[0].amount)}${lost ? `, sin categoría: no hay ninguna «${lost}»` : ''}` : `${r.added.length} notas pasadas a las cuentas`}. Disponible hoy: ${formatMoney(s.model.result(s.model.current).available)}`);
@@ -396,7 +423,7 @@ async function addPapers(files) {
   const arch = memory.arch ??= startArchive(), list = [...files]; for (const [i, file] of list.entries()) { arch.progress = `Leyendo ${i + 1} de ${list.length}…`; repaper(); try { addItem(arch, await readItem(s, file)); } catch { arch.error = `No se ha podido abrir «${file.name}».`; } if (memory.arch !== arch) return; }
   arch.progress = ''; if (!arch.items.length) memory.arch = null; repaper();
 }
-const keepPaper = x => withSession(async () => { if (stale) { await state.data.load(); stale = false; } try { await keepStatement({ drive, data: state.data, email: state.user.email, model: () => buildModel(readData(state.data), today()) }, x); } catch (e) { if (e instanceof NetworkError) stale = true; throw e; } });
+const keepPaper = x => withSession(async () => { if (stale) await reload(); try { await keepStatement({ drive, data: state.data, email: state.user.email, model: () => buildModel(readData(state.data), today()) }, x); } catch (e) { if (e instanceof NetworkError) stale = true; throw e; } });
 /** Guarda en Drive los marcados, de uno en uno. Si algo falla, los que ya están no se repiten. */
 async function savePapers() {
   const { arch } = memory, list = states(s, arch).filter(i => i.on).map(i => i.x); let n = 0; Object.assign(arch, { error: '', folder: null });
@@ -411,7 +438,7 @@ function nextAccount() {
 }
 /** Guarda lo revisado. Antes relee el documento: otra persona puede haber importado lo mismo, o un intento anterior pudo llegar sin que se supiera. */
 async function saveImport() {
-  const { imp } = memory, shown = imp.count, place = imp.pdf && pdfPlace(s, imp), pdf = place?.on ? pdfItem(imp, place) : null; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
+  const { imp } = memory, shown = imp.count, place = imp.pdf && pdfPlace(s, imp), pdf = place?.on ? pdfItem(imp, place) : null; await withSession(reload); prepare(); let sent = imp.sent;
   if (!shown) return pdf && savePdf(pdf, '', imp); if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
     sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format) : [])] });
@@ -488,25 +515,27 @@ document.addEventListener('submit', e => {
   busy(async () => {
     // Repetir el mismo envío reutiliza los mismos identificadores, así que nunca duplica.
     // Si el envío anterior se quedó sin respuesta, puede que llegara: antes de preparar otro distinto se relee el documento.
-    const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) { await withSession(() => state.data.load()); stale = false; prepare(); }
+    const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) await withSession(catchUp);
     const first = form.sent?.key !== key, out = first ? FORMS[form.name].save(s, fields, form.draft) : form.sent.out; form.sent = { key, out };
     if (first && out.before) await out.before(); if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
-    await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(out.changes), out.message, out.pour);
+    await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(ifUnseen(state.data, form.seen, out.changes, 'Otra persona ha cambiado esto mientras tanto. Ciérralo y ábrelo otra vez para ver cómo está ahora.')), out.message, out.pour);
     if (p) memory.report = null; if (memory.stuck.length) collect(); if (['mailbox', 'bot'].includes(form.name)) await askMailbox(true);
   });
 });
 // Al cerrar un formulario se deja de escuchar y se abre lo siguiente que se haya compartido.
 $('#dlg').addEventListener('close', () => { voice?.cancel(); if (memory.queue.length) nextShared(); else if (state.shared.length) receive(); else if (later) collect(); });
-addEventListener('hashchange', () => { readInvite(); if (state.invited && state.data) state.data = null; draw(true); });
+addEventListener('hashchange', () => { readInvite(); if (state.invited && state.data) { state.data = null; forgetUser(); } draw(true); });
 addEventListener('themechange', paintTheme); new ResizeObserver(paintChart).observe($('#main'));
 // Al volver a la app, trae los cambios de la otra persona si no hay nada a medias.
-document.addEventListener('visibilitychange', async () => { if (document.hidden || !state.data || !auth.getToken() || $('dialog[open]') || Date.now() - state.loadedAt < 60000) return; state.loadedAt = Date.now(); try { await state.data.load(); if (!$('dialog[open]')) keepScroll(); } catch { /* se reintentará al actualizar o guardar */ } collect(); });
+document.addEventListener('visibilitychange', async () => { if (document.hidden || !state.data || !auth.getToken() || $('dialog[open]') || Date.now() - state.loadedAt < 60000) return; state.loadedAt = Date.now(); try { await reload(); if (!$('dialog[open]')) keepScroll(); } catch { /* se reintentará al actualizar o guardar */ } collect(); });
 
-readInvite(); paintTheme(); const sent = location.hash === '#recibido'; if (sent) history.replaceState(null, '', location.pathname); draw();
+readInvite(); paintTheme(); const sent = location.hash === '#recibido'; if (sent) history.replaceState(null, '', location.pathname);
+// Una copia estropeada no puede impedir que la app se abra.
+try { await openKept(); draw(); } catch { await eraseCopy(); Object.assign(state, { user: null, data: null }); draw(); }
 waiting().then(list => { state.shared = list; if (list.length) if (state.data) receive(); else draw(); if (sent && !list.length) say('No ha llegado ningún recibo. Entra y elígelo desde «Añadir», en «Foto o PDF».'); });
-const start = async () => { try { await auth.prepare(); state.ready = true; state.error = ''; } catch (e) { state.error = explain(e); } draw(); };
+const start = async () => { try { await auth.prepare(); state.ready = true; state.error = ''; } catch (e) { state.error = explain(e); } if (!state.data) draw(); };
 start(); addEventListener('online', () => { if (!state.ready) start(); });
 onPull(() => Boolean(state.data) && !$('dialog[open]'), async () => { try { await ACTIONS.refresh(); } catch (e) { say(explain(e)); } });
 if ('serviceWorker' in navigator) {
