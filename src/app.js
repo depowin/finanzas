@@ -372,7 +372,8 @@ async function scan(file) {
   // Si no se lee ni el total ni la fecha, el nombre tampoco es de fiar.
   if (!r.sure && !r.date) r.merchant = '';
   fillIn(f, { amount: r.sure ? r.amount : null, date: r.date, description: r.merchant, merchant: r.merchant }); const seen = [r.amount && r.sure && `total de ${formatMoney(r.amount)}`, r.date && `fecha ${formatDate(r.date)}`, r.merchant].filter(Boolean);
-  tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', r.sure ? twinOf(r) : ''].filter(Boolean).join(' '));
+  const likely = r.amount && !r.sure && `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.`, blind = r.legible ? 'El texto se lee, pero no encuentro el total ni la fecha. Escríbelos a mano.' : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.';
+  tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : '', likely || (seen.length ? !r.amount && 'El total no se ve claro: escríbelo tú.' : blind), r.sure ? twinOf(r) : ''].filter(Boolean).join(' '));
   if (!r.sure) f.elements.amount.focus({ preventScroll: true });
 }
 

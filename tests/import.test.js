@@ -3,7 +3,7 @@ import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '.
 import { beginAt, modelAfter, startChoices, startingAt } from '../src/usecases/starting.js';
 import { accountHistory } from '../src/domain/history.js';
 import { readCsv } from '../src/import/csv.js'; import { defaultSettings, readTable } from '../src/import/table.js'; import { checkStatement } from '../src/import/statement.js'; import { readXlsx } from '../src/import/xlsx.js'; import { readAmount, readDate } from '../src/import/values.js'; import { linesOf, readPdf } from '../src/import/pdf.js'; import { readStatementPdf } from '../src/import/layouts.js'; import { planImport } from '../src/import/match.js'; import { payeeKey } from '../src/import/classify.js'; import { balanceAfter, importChanges, saveCategoryRule, undoImport } from '../src/usecases/importing.js';
-import { joinReads, readReceipt, readReceiptQr } from '../src/import/receipt.js'; import { columnsPdf, kontostandPdf, makePdf, saldoPdf } from './make-pdf.js'; import * as pdf from '../vendor/pdfjs-6.5.438/pdf.min.js'; pdf.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs-6.5.438/pdf.worker.min.js', import.meta.url).href;
+import { joinReads, readReceipt, readReceiptQr } from '../src/import/receipt.js'; import { toRows } from '../src/import/rows.js'; import { flatten } from '../src/import/photo.js'; import { columnsPdf, kontostandPdf, makePdf, saldoPdf } from './make-pdf.js'; import * as pdf from '../vendor/pdfjs-6.5.438/pdf.min.js'; pdf.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs-6.5.438/pdf.worker.min.js', import.meta.url).href;
 
 const utf8 = t => new TextEncoder().encode(t), ansi = t => Uint8Array.from(t, c => ({ '€': 0x80 })[c] ?? c.charCodeAt(0)), table = (bytes, more) => { const m = readCsv(bytes); return readTable(m, { ...defaultSettings(m), ...more }); }, brief = s => s.rows.map(r => [r.date, r.payee, r.amount]);
 
@@ -150,6 +150,28 @@ test('recibos: total confirmado, fecha y comercio; lo dudoso queda vacío', () =
   assert.deepEqual(receipt(FULL), [1844, '2027-02-28', 'MUSTERMARKT', true]); assert.deepEqual(receipt('5 CAFE EJEMPLO 2\nZwischensumme 3,00\n5UMNE 4,50\nBar 10,00\nRückgeld 5,50\nUmtausch bis 28.03.2027'), [450, null, 'CAFE EJEMPLO', true], 'efectivo menos cambio, letras confundidas y fecha futura descartada');
   assert.deepEqual(receipt('Total 12,00\nGesamt 13,00').slice(0, 1), [null], 'dos totales distintos'); assert.deepEqual(receipt('Gesamtbetrag\n1.012,30 EUR').slice(0, 1), [101230]); assert.deepEqual(receipt('ruido @@ 12\n3,4'), [null, null, '', false]);
   const a = { amount: 100, date: null, merchant: '', sure: false }; assert.deepEqual(joinReads(a, { ...a, amount: 200 }).amount, null); assert.deepEqual([joinReads(a, a).sure, joinReads(a, { ...a, amount: null }).sure], [true, false]);
+});
+// Recibo francés inventado, con el borde izquierdo fuera de la foto.
+const TICKET = 'Epicerie du Pont\n8 Rue des Exemples\n99000 VILLE-EXEMPLE\nTel : 03 00 11 22 33\namedi 13 03 2027 10:42\nCaisse: 2 - Ticket: 311\nsachet 1U 0,10€/U 0,10€\nPain de campagne 2U 1,35€/U 2,70€\nYaourt nature 1U 1,59€/U 1,59€\notal TTC 4,39 €\narte Bancaire 4,39 €\nTaux HT TVA TTC\nC 5,50% 4,16 0,23 4,39';
+test('recibos franceses: total, fecha con espacios o con el mes en letra, efectivo y borde cortado', () => {
+  assert.deepEqual(receipt(TICKET), [439, '2027-03-13', 'Epicerie du Pont', true]); assert.deepEqual(receipt('Boulangerie Modèle\n3 février 2027 08:15\nTOTAL 8,65 €\nEspèces 10,00 €\nRendu monnaie 1,35 €'), [865, '2027-02-03', 'Boulangerie Modèle', true]);
+  assert.deepEqual(receipt('TOTAL HT 42,09\nTVA 10% 4,21\nTOTAL A PAYER 46,30 EUR').slice(0, 1).concat(receipt('TOTAL HT 42,09\nTVA 10% 4,21\nTOTAL A PAYER 46,30 EUR')[3]), [4630, true], 'base más impuesto');
+  for (const [t, d] of [['Tel 03 12 20 27 33', null], ['1er mars 2027', '2027-03-01'], ['8 août 2026', '2026-08-08'], ['14 juil. 2026', '2026-07-14'], ['2 juin 2026', '2026-06-02'], ['25 12 2027', null], ['31 02 2027', null]]) assert.equal(receipt(t)[1], d, t);
+});
+test('recibos: los artículos sumados confirman el total aunque se lea mal otro importe', () => {
+  const items = 'sachet 0,10€\nPain 2,70€\n2 x 1,35\nYaourt 1,59€\n'; assert.deepEqual([0, 3].map(i => receipt(`${items}Total 4,39 €`)[i]), [439, true]); assert.deepEqual([0, 3].map(i => receipt(`${items}Total 4,89 €`)[i]), [489, false], 'si no cuadra, no se da por seguro');
+  assert.deepEqual([0, 3].map(i => receipt(`${items}Total 4,89 €\nCarte Bancaire 4,39 €`)[i]), [439, true], 'manda lo pagado si es lo que suman'); assert.deepEqual([0, 3].map(i => receipt(`${items}Total TTC\n4,39 €\nCarte`)[i]), [439, true]);
+  const a = { amount: 439, date: null, merchant: '', sure: false, sums: [] }, b = { ...a, amount: 489, sums: [439] }; assert.deepEqual([joinReads(a, b).amount, joinReads(a, b).sure], [439, true], 'la suma de una lectura confirma el total de la otra'); assert.equal(joinReads({ ...a, sure: true }, { ...b, sure: true }).amount, null);
+});
+test('recibos: las palabras de un papel curvado vuelven a su renglón', () => {
+  // Arriba baja hacia la derecha y abajo sube; los importes quedan casi un renglón más arriba que su nombre.
+  const bend = (x, y) => y + (x - 400) * (300 - y) * 0.00035, lines = [], put = (text, x, y) => { let at = x; const words = text.split(' ').map(t => { const w = t.length * 14, x0 = at, base = bend(at + w / 2, y); at += w + 14; return { text: t, confidence: 90, bbox: { x0, x1: x0 + w, y0: base - 22, y1: base } }; }); lines.push({ base: { x0: x, y0: bend(x, y), x1: at - 14, y1: bend(at - 14, y) }, words }); };
+  const all = [['Epicerie du Pont', ''], ['samedi 13 03 2027', '10:42'], ['Pain de campagne', '2,70€'], ['Yaourt nature', '1,59€'], ['Confiture', '3,20€'], ['Biscuits sables', '2,20€'], ['Total TTC', '9,69 €'], ['Carte Bancaire', '9,69 €'], ['Merci de votre visite', '']]; all.forEach(([a, b], i) => { put(a, 20, 60 + i * 62); if (b) put(b, 660, 60 + i * 62); });
+  lines.push({ base: { x0: 0, y0: 5, x1: 30, y1: 5 }, words: [{ text: '~~', confidence: 5, bbox: { x0: 0, y0: 0, x1: 30, y1: 5 } }] }); const rows = toRows(lines.reverse()); assert.deepEqual(rows.map(r => r.text), all.map(r => r.join(' ').trim())); const { amount, date, merchant, sure } = readReceipt(rows, { today: '2027-03-17' }); assert.deepEqual([amount, date, merchant, sure], [969, '2027-03-13', 'Epicerie du Pont', true]); assert.deepEqual(toRows([]), []);
+});
+test('recibos: el papel con sombra y tinta gastada queda blanco y negro', () => {
+  const w = 320, h = 256, data = new Uint8ClampedArray(w * h * 4), ink = (x, y) => y % 32 > 12 && y % 32 < 18 && x % 10 < 4; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.fill((250 - x * 0.2) * (ink(x, y) ? 0.65 : 1), (y * w + x) * 4, (y * w + x) * 4 + 3);
+  flatten(data, w, h); let paper = 255, dark = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const g = data[(y * w + x) * 4]; if (ink(x, y)) dark = Math.max(dark, g); else paper = Math.min(paper, g); } assert.ok(paper > 190 && dark < 60, `${paper} ${dark}`); assert.equal(data[3], 255);
 });
 test('recibos: el código QR fiscal decide el total y la fecha', () => {
   const qr = (p, t = '2027-03-16T23:30:00.000Z') => `V0;caja-1;Kassenbeleg-V1;Beleg^${p};1;31;${t};${t};ecdsa-plain-SHA256;unixTime;x;y`; assert.deepEqual(receipt(FULL, { qr: qr('10.00_8.50_0.00_0.00_0.00^18.50:Unbar') }).slice(0, 2), [1850, '2027-03-17'], 'en hora de Berlín ya es el día 17');

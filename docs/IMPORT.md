@@ -106,7 +106,11 @@ Reglas (`src/domain/statements.js`, `src/usecases/statements.js`):
 ## Recibos
 
 - La foto se lee con Tesseract en el dispositivo. Si el tique lleva el código QR fiscal alemán y el navegador sabe leerlo, el total y la fecha salen de él.
-- El total solo se escribe en el formulario si está confirmado: por el QR, por la línea de pago del propio recibo o porque dos lecturas distintas coinciden. Si no, la app lo dice y deja el campo vacío.
+- Antes de leerla se blanquea el papel zona por zona (`src/import/photo.js`), para aguantar sombras, poca luz y tinta gastada. Las fotos pequeñas se amplían.
+- El lector busca palabras sueltas y la app las junta en renglones siguiendo la inclinación del papel en cada sitio (`src/import/rows.js`). Pedirle renglones enteros falla con un papel curvado: mezcla el nombre de un renglón con el importe de otro.
+- Entiende recibos en alemán, español y francés (`src/import/receipt.js`). La fecha vale con puntos, barras, guiones, espacios o el mes en letra.
+- El total solo se escribe en el formulario si está confirmado: por el QR, por la línea de pago, porque sale de sumar los artículos o la base y el impuesto, o porque dos lecturas distintas coinciden. Si no, la app lo dice y deja el campo vacío. La segunda lectura solo se hace si la primera no confirma el total o no encuentra la fecha.
+- El aviso de poca luz solo sale si apenas se leen palabras. Si el texto se lee pero no aparecen el total ni la fecha, dice eso.
 - Si ese día ya hay un gasto igual, avisa.
 
 ### Recibir recibos con «Compartir»

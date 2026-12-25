@@ -32,8 +32,8 @@ export function guessDecimal(cells) {
   return dot > comma ? '.' : ',';
 }
 
-const MONTH = { jan: 1, ene: 1, feb: 2, mar: 3, apr: 4, abr: 4, mai: 5, may: 5, jun: 6, jul: 7, aug: 8, ago: 8, sep: 9, set: 9, okt: 10, oct: 10, nov: 11, dez: 12, dic: 12, dec: 12 };
-export const monthNumber = word => MONTH[plain(word).slice(0, 3)] ?? null;
+const MONTH = { jan: 1, ene: 1, feb: 2, fev: 2, mar: 3, apr: 4, abr: 4, avr: 4, mai: 5, may: 5, jun: 6, juin: 6, jul: 7, juil: 7, aug: 8, ago: 8, aou: 8, sep: 9, set: 9, okt: 10, oct: 10, nov: 11, dez: 12, dic: 12, dec: 12 };
+export const monthNumber = word => { const w = plain(word); return MONTH[w.slice(0, 4)] ?? MONTH[w.slice(0, 3)] ?? null; };
 export const isoDate = (y, m, d) => { const t = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; return isDate(t) ? t : null; };
 const year = y => y.length === 2 ? 2000 + Number(y) : Number(y);
 /** order: 'dmy' o 'mdy', solo para fechas con números sueltos. Las que empiezan por el año no dejan duda. */
