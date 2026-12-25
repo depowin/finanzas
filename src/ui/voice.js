@@ -6,7 +6,7 @@ import { plain } from '../import/values.js';
 const Recognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition, LANG = 'es-ES', LIMIT = 20000;
 export const canListen = Boolean(Recognition);
 
-const PROBLEMS = { 'not-allowed': 'La app no puede usar el micrófono. Permítelo en los ajustes de este sitio, en el navegador, y vuelve a probar.', 'service-not-allowed': 'Este navegador no deja usar la voz aquí. Escríbelo a mano o prueba con Chrome.', 'audio-capture': 'No se encuentra ningún micrófono.', network: 'No hay conexión para entender la voz. Escríbelo a mano.', 'language-not-supported': 'Este navegador no entiende español. Escríbelo a mano o prueba con Chrome.', 'no-speech': 'No se ha oído nada. Pulsa «Dictar» y habla cerca del móvil.' };
+const PROBLEMS = { 'not-allowed': 'La app no puede usar el micrófono. Permítelo en los ajustes de este sitio, en el navegador, y vuelve a probar.', 'service-not-allowed': 'Este navegador no deja usar la voz aquí. Escríbelo a mano o prueba con Chrome.', 'audio-capture': 'No se encuentra ningún micrófono.', network: 'No hay conexión para entender la voz. Escríbelo a mano.', 'language-not-supported': 'Este navegador no entiende español. Escríbelo a mano o prueba con Chrome.', 'no-speech': 'No se ha oído nada. Toca otra vez y habla cerca del móvil.' };
 /** En Android una misma frase llega repetida y cada vez más larga: se queda la última versión, sin sumarlas. */
 export function joinHeard(pieces) { return pieces.map(t => t.trim()).filter(Boolean).reduce((all, t) => plain(t).startsWith(plain(all)) ? t : plain(all).startsWith(plain(t)) || plain(all).endsWith(plain(t)) ? all : `${all} ${t}`, ''); }
 

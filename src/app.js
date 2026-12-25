@@ -50,18 +50,23 @@ import { listen } from './ui/voice.js';
 import { discard, take, waiting } from './ui/inbox.js';
 import { readSpoken } from './import/spoken.js';
 import { periodOf } from './domain/periods.js';
+import { closeNote, NOTE, openNote } from './ui/note.js';
+import { MAILBOX_FORMS } from './ui/mailbox.js';
+import { ask, savedMailbox, saveMailbox } from './note/mailbox.js';
+import { makeScript, secret } from './note/script.js';
+import { newest, registerNotes } from './usecases/notes.js';
 
 // Otra web no puede incrustar la app en un marco para engañar a quien la usa.
 if (self !== top) { document.body.textContent = 'Abre la app directamente en su dirección.'; throw new Error('Incrustada'); }
 
 const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
-Object.assign(FORMS, DUE_FORMS);
+Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0 });
-let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false, voice = null;
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null });
+let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false, voice = null, gathering = false, later = false; const box = globalThis.NoteBox, who = newId();
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
 const explain = e => e instanceof AppError ? e.message : 'Algo no ha funcionado. Recarga la página e inténtalo de nuevo.';
@@ -76,7 +81,13 @@ function prepare() {
   // Las huellas de los cierres se comprueban aparte porque el cálculo es asíncrono.
   if (checked !== state.data.state.PeriodClosures) { checked = state.data.state.PeriodClosures; damagedClosures(s.model).then(list => { const was = memory.tampered.length; memory.tampered = list; if (list.length !== was && s) draw(); }); }
 }
+/** Al pulsar «Anotar» con la app abierta no se pierde la sesión: solo se cambia de pantalla. */
+function noting() {
+  const on = location.hash === NOTE; if (on && $('dialog[open]')) { history.replaceState(null, '', `#${view}`); say('Termina o cierra esto y vuelve a pulsar «Anotar».'); return false; }
+  document.body.classList.toggle('noting', on); if (!on) closeNote(); else { $('#toast').textContent = ''; document.body.classList.add('outside'); openNote({ leave: () => { if (location.hash === NOTE) history.replaceState(null, '', location.pathname); draw(true); collect(); } }); } return on;
+}
 function draw(focus) {
+  if (noting()) return;
   const main = $('#main'), inside = Boolean(state.data), [name, id = ''] = location.hash.slice(1).split('/'); view = Object.hasOwn(VIEWS, name) ? name : 'inicio';
   document.body.classList.toggle('outside', !inside);
   if (!inside) { s = null; render(main, state.user ? link(state) : gate(state)); }
@@ -86,7 +97,7 @@ function draw(focus) {
     const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
     const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
     main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section, s)); render($('#tabs'), tabs(section, s.canEdit));
-    mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience();
+    mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience(); if (view === 'configuracion') askMailbox();
   }
   still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
@@ -130,7 +141,7 @@ const ACTIONS = {
   noinvite: () => { state.invited = null; draw(); },
   out: leave, revoke: async () => { if (!auth.getToken()) await renew(); await auth.revoke(); remembered.set(null); leave(); say('Permiso retirado. El documento sigue en Google Drive.'); },
   change: () => { state.data = null; remembered.set(null); history.replaceState(null, '', location.pathname); draw(true); },
-  refresh: async () => { await withSession(() => state.data.load()); state.loadedAt = Date.now(); stale = false; keepScroll(); say('Datos actualizados'); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
+  refresh: async () => { await withSession(() => state.data.load()); state.loadedAt = Date.now(); stale = false; keepScroll(); say('Datos actualizados'); collect(); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
   invite: async () => { const url = `${location.origin}${location.pathname}#doc=${state.data.documentId}`; try { await navigator.clipboard.writeText(url); say('Enlace copiado'); } catch { prompt('Copia este enlace:', url); } },
   export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(state.data.exportAll(), null, 1)], { type: 'application/json' })); a.download = `finanzas-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
   resolve: b => act(() => state.data.resolve(b.dataset.table, b.dataset.id, b.dataset.commit), 'Resuelto'),
@@ -206,10 +217,24 @@ const ACTIONS = {
   'shared-receipt': () => { const { file, batch } = form.data; openForm('movement', { batch }); return scan(file); },
   'shared-archive': () => { const pdfs = [form.data.file, ...memory.queue.filter(x => x.kind === 'pdf').map(x => x.file)]; memory.queue = memory.queue.filter(x => x.kind !== 'pdf'); $('#dlg').close(); location.hash = 'extractos'; return addPapers(pdfs); },
   'shared-statement': () => { const { file } = form.data; openStatement(file); $('#dlg').close(); },
+  // Anotar sin entrar en Google
+  note: b => { const x = memory.stuck.find(o => o.note.id === b.dataset.id); if (x) openNoteForm(x); },
+  'drop-note': b => confirm('¿Descartar esta nota? No se añadirá a las cuentas.') && act(async () => { const x = memory.stuck.find(o => o.note.id === b.dataset.id), mail = savedMailbox(s.config); await box.drop([x.note]); if (mail?.url) await ask(mail, 'drop', { notes: [{ id: x.note.id, n: x.note.n }] }); memory.stuck = memory.stuck.filter(o => o !== x); }, 'Nota descartada'),
+  mailbox: async () => { const { key = secret(), url = '' } = savedMailbox(s.config) ?? {}, read = async f => { const r = await fetch(f); if (!r.ok) throw new NetworkError('No se ha podido preparar el código. Comprueba la conexión.'); return r.text(); }; openForm('mailbox', { key, url, scripts: { on: await makeScript({ key, telegram: true, read }), off: await makeScript({ key, telegram: false, read }) } }); },
+  'mailbox-copy': () => { const { key, scripts } = form.data, code = scripts[$('#form').elements.telegram.checked ? 'on' : 'off'], tell = t => { const p = $('#copied'); if (p) p.textContent = t; }; return busy(async () => {
+    // La clave se guarda ya en el documento: si se cierra esto a medias, el código pegado sigue valiendo.
+    try { await navigator.clipboard.writeText(code); tell('Copiado'); } catch { const box = $('#script'); box.hidden = false; box.value = code; box.select(); tell('Copia este texto entero'); }
+    if (savedMailbox(s.config)?.key !== key) await withSession(() => state.data.commit(saveMailbox(s.model, { key }))); prepare();
+  }); },
+  'mailbox-off': () => confirm('¿Dejar de usar el buzón? Lo que haya dentro se quedará allí. Borra también el proyecto en Apps Script.') && act(async () => { await state.data.commit(saveMailbox(s.model, null)); await box.forget(); memory.mail = null; }, 'Ya no se usa el buzón'),
+  'link-phone': () => mailAct(mail => linkPhone(mail), 'Dispositivo enlazado'),
+  unlink: b => confirm(b.dataset.kind === 'chat' ? '¿Quitar este Telegram? El bot dejará de hacerle caso.' : '¿Quitar este dispositivo? Lo que anote esperará en él hasta abrir Remanso.') && mailAct(async mail => { await ask(mail, 'forget', { id: b.dataset.id }); if (b.dataset.id === memory.mail?.here) await box.forget(); }, 'Quitado'),
+  bot: () => openForm('bot', {}), 'bot-off': () => confirm('¿Quitar el bot de Telegram?') && mailAct(mail => ask(mail, 'bot'), 'Bot quitado'),
+  chat: () => mailAct(async mail => { const code = secret(24), { bot } = memory.mail; await ask(mail, 'code', { code, name: state.user.name }); openForm('chat', { link: `https://t.me/${bot}?start=${code}` }); }),
   close: () => $('#dlg').close()
 };
 /** Paso de entrada: muestra espera y error en la propia pantalla. */
-async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) await receive(); }
+async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) { await receive(); collect(); } }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
 function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
@@ -287,6 +312,37 @@ function nextShared() {
 }
 /** Los extractos se revisan de uno en uno, así que los demás no se abren. */
 function openStatement(file) { const { length } = memory.queue; memory.queue = []; location.hash = 'importar'; openFile(file); if (length) say('Los extractos se importan de uno en uno. Comparte los demás cuando acabes con este.'); }
+
+/** Pasa a las cuentas lo anotado con el icono o por Telegram. No pide la sesión ni interrumpe un formulario abierto. */
+async function collect() {
+  if (gathering || !s?.canEdit || !auth.getToken() || location.hash === NOTE) return; if ($('dialog[open]')) { later = true; return; } gathering = true; later = false; const { data } = state, saved = savedMailbox(s.config), mail = saved?.url ? saved : null, mine = memory; let here = await box.list().catch(() => []), there = [];
+  try {
+    if (mail) try {
+      if ((await box.key())?.url !== mail.url && await box.used()) await linkPhone(mail);
+      if (here.length) { await ask(mail, 'note', { notes: here, name: state.user.name }); await box.drop(here); here = []; } there = (await ask(mail, 'take', { who })).notes;
+    } catch (e) { mine.mail = failed(e); if (memory === mine && view === 'configuracion' && !$('dialog[open]')) keepScroll(); }
+    const notes = newest([...here, ...there]); if (!notes.length) { if (mine.stuck.length) { mine.stuck = []; if (memory === mine && !$('dialog[open]')) keepScroll(); } return; }
+    // Otra persona puede haberlas pasado ya: se mira el documento como está ahora.
+    await data.load(); if (state.data !== data) return; state.loadedAt = Date.now(); const { model, book, accounts } = screen({ provider: data, user: state.user, model: buildModel(readData(data), today()), memory });
+    const r = registerNotes(model, notes, { rowOf: id => data.state.Transactions.current.get(id), account: usual({ accounts, lastAccount: null }), book, me: state.user.name }); if (r.changes.length) await data.commit(r.changes);
+    await box.drop(r.done); if (there.length) await ask(mail, 'drop', { notes: r.done.map(({ id, n }) => ({ id, n })) }).catch(() => { /* la próxima vez se verá que ya están */ });
+    if (memory !== mine) return; mine.stuck = r.stuck; if (there.length) mine.mail = null; if (!$('dialog[open]')) keepScroll(); if (r.added.length) say(`${r.added.length === 1 ? `Anotado: ${r.added[0].description}, ${formatMoney(r.added[0].amount)}` : `${r.added.length} notas pasadas a las cuentas`}. Disponible hoy: ${formatMoney(s.model.result(s.model.current).available)}`);
+  } catch { /* lo anotado sigue esperando; se repite al actualizar o al volver a la app */ } finally { gathering = false; }
+}
+async function linkPhone(mail) { const id = newId(), own = secret(); await ask(mail, 'phone', { id, secret: own, name: state.user.name }); await box.setKey({ url: mail.url, key: `${id}.${own}`, id }); }
+/** Pregunta al buzón qué hay configurado. */
+async function askMailbox(again = false) {
+  const mail = savedMailbox(s.config), mine = memory; if (!mail?.url || (mine.mail && !again && !(mine.mail.error && Date.now() - mine.mail.at > 20000))) return; mine.mail = { known: false };
+  try { mine.mail = { ...await ask(mail, 'hello'), known: true, here: (await box.key())?.id ?? null }; } catch (e) { mine.mail = failed(e); } if (memory === mine && view === 'configuracion' && location.hash !== NOTE) keepScroll();
+}
+const failed = e => ({ known: true, error: explain(e), at: Date.now() });
+/** Cambia algo del buzón y vuelve a mirar cómo queda. */
+const mailAct = (fn, message) => busy(async () => { await fn(savedMailbox(s.config)); if (message) say(message); await askMailbox(true); });
+/** Una nota que no se ha podido guardar sola se abre en el formulario, con lo que se entendió. */
+function openNoteForm({ note, why }) {
+  openForm('movement', { note, why }); const f = $('#form'); fillIn(f, { kind: note.kind, amount: note.amount, date: note.date ?? note.day, description: note.description, merchant: note.merchant });
+  if (note.refund) f.elements.refund.checked = true; if (note.text) f.elements.notes.value = `Anotado: «${note.text}»`; fit();
+}
 
 /** Escucha una frase y rellena el formulario abierto. Pulsar otra vez deja de escuchar. */
 async function dictate(b) {
@@ -427,19 +483,19 @@ document.addEventListener('submit', e => {
     // Si el envío anterior se quedó sin respuesta, puede que llegara: antes de preparar otro distinto se relee el documento.
     const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) { await withSession(() => state.data.load()); stale = false; prepare(); }
     const first = form.sent?.key !== key, out = first ? FORMS[form.name].save(s, fields, form.draft) : form.sent.out; form.sent = { key, out };
-    if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.next) return openForm(...out.next);
+    if (first && out.before) await out.before(); if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
     await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(out.changes), out.message, out.pour);
-    if (p) memory.report = null;
+    if (p) memory.report = null; if (memory.stuck.length) collect(); if (['mailbox', 'bot'].includes(form.name)) await askMailbox(true);
   });
 });
 // Al cerrar un formulario se deja de escuchar y se abre lo siguiente que se haya compartido.
-$('#dlg').addEventListener('close', () => { voice?.cancel(); if (memory.queue.length) nextShared(); else if (state.shared.length) receive(); });
+$('#dlg').addEventListener('close', () => { voice?.cancel(); if (memory.queue.length) nextShared(); else if (state.shared.length) receive(); else if (later) collect(); });
 addEventListener('hashchange', () => { readInvite(); if (state.invited && state.data) state.data = null; draw(true); });
 addEventListener('themechange', paintTheme); new ResizeObserver(paintChart).observe($('#main'));
 // Al volver a la app, trae los cambios de la otra persona si no hay nada a medias.
-document.addEventListener('visibilitychange', async () => { if (document.hidden || !state.data || !auth.getToken() || $('dialog[open]') || Date.now() - state.loadedAt < 60000) return; state.loadedAt = Date.now(); try { await state.data.load(); if (!$('dialog[open]')) keepScroll(); } catch { /* se reintentará al actualizar o guardar */ } });
+document.addEventListener('visibilitychange', async () => { if (document.hidden || !state.data || !auth.getToken() || $('dialog[open]') || Date.now() - state.loadedAt < 60000) return; state.loadedAt = Date.now(); try { await state.data.load(); if (!$('dialog[open]')) keepScroll(); } catch { /* se reintentará al actualizar o guardar */ } collect(); });
 
 readInvite(); paintTheme(); const sent = location.hash === '#recibido'; if (sent) history.replaceState(null, '', location.pathname); draw();
 waiting().then(list => { state.shared = list; if (list.length) if (state.data) receive(); else draw(); if (sent && !list.length) say('No ha llegado ningún recibo. Entra y elígelo desde «Añadir», en «Foto o PDF».'); });

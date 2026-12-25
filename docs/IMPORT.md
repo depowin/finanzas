@@ -132,3 +132,5 @@ Un cambio en `share_target` del manifiesto no llega enseguida a las apps ya inst
 - **Cuenta:** «con la tarjeta de…» seguido del nombre de una cuenta, o «en efectivo» si solo hay una de efectivo.
 
 La categoría se propone igual que al escribir. Una segunda frase corrige solo lo que diga. El botón no aparece si el navegador no reconoce la voz.
+
+Las mismas reglas sirven para [anotar sin entrar](MAILBOX.md), con el icono «Anotar» o por Telegram.
