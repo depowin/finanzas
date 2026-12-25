@@ -5,6 +5,7 @@ import { FREQUENCY } from './plan.js';
 import { button, money, movementRow, PERIOD, sums } from './common.js';
 import { icon, jar, look, TINT } from './drawings.js';
 import { canListen } from './voice.js';
+import { paperDetail } from './statements.js';
 import { grouped } from '../domain/accounts.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { addDays, formatDate, shortDate } from '../domain/dates.js';
@@ -163,9 +164,11 @@ export const FORMS = {
   },
   /** Un PDF llegado con «Compartir» puede ser un recibo o un extracto. */
   shared: {
-    open: (s, { file, batch }) => html`<h2 id="dlg-t">¿Qué es este PDF?</h2><p class="dim full">${[batch, file.name].filter(Boolean).join(', ')}</p><div class="acts below">${button('Un recibo', 'shared-receipt', {}, 'btn main')}${button('Un extracto del banco', 'shared-statement')}</div><p>${button('Descartar', 'close', {}, 'link')}</p>`,
+    open: (s, { file, batch, more = 0 }) => html`<h2 id="dlg-t">¿Qué es este PDF?</h2><p class="dim full">${[batch, file.name].filter(Boolean).join(', ')}</p><div class="acts below">${button('Un recibo', 'shared-receipt', {}, 'btn main')}${button('Un extracto del banco', 'shared-statement')}</div>${more > 0 && html`<p>${button(`Son ${more + 1} extractos: guardarlos en Drive`, 'shared-archive')}</p>`}<p>${button('Descartar', 'close', {}, 'link')}</p>`,
     draft: () => ({})
   },
+  /** Los extractos guardados de una cuenta y un mes. */
+  paper: { open: (s, { id }) => paperDetail(s, id), draft: () => ({}) },
   /** Los movimientos de un grupo de la pantalla de asignar categorías. */
   'sort-moves': {
     open: (s, { group: g }) => html`<h2 id="dlg-t">${g.name}</h2><p class="total listed"><span>${g.list.length === 1 ? '1 movimiento' : `${g.list.length} movimientos`}</span>${money(g.total)}</p><ul class="rows">${g.list.map(t => movementRow(s, t))}</ul><div class="acts shut">${button('Cerrar', 'close')}</div>`,

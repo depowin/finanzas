@@ -36,11 +36,13 @@ export const signOut = () => { token = null; expires = 0; };
 export const revoke = () => new Promise(ok => { const t = token; signOut(); if (t) google.accounts.oauth2.revoke(t, ok); else ok(); });
 
 /** Selector de Google Drive. Elegir el archivo es lo que da permiso a la app con drive.file. Devuelve null si se cancela. */
-export async function pickDocument(preselected) {
+export const pickDocument = preselected => pick(P => { const view = () => new P.DocsView(P.ViewId.SPREADSHEETS).setMode(P.DocsViewMode.LIST); return preselected ? [view().setFileIds(preselected)] : [view().setOwnedByMe(false), view().setOwnedByMe(true)]; });
+/** Lo mismo con una carpeta que creó otra persona de la familia. */
+export const pickFolder = id => pick(P => [new P.DocsView(P.ViewId.FOLDERS).setMode(P.DocsViewMode.LIST).setIncludeFolders(true).setSelectFolderEnabled(true).setFileIds(id)]);
+async function pick(build) {
   picker ??= loadScript('https://apis.google.com/js/api.js').then(() => new Promise((ok, ko) => gapi.load('picker', { callback: ok, onerror: () => ko(new NetworkError('No se pudo cargar el selector de Google.')) })));
   try { await picker; } catch (e) { picker = null; throw e; }
-  const P = google.picker, view = () => new P.DocsView(P.ViewId.SPREADSHEETS).setMode(P.DocsViewMode.LIST);
-  const views = preselected ? [view().setFileIds(preselected)] : [view().setOwnedByMe(false), view().setOwnedByMe(true)];
+  const P = google.picker, views = build(P);
   return new Promise((ok, ko) => {
     // Sin el número de proyecto, Google no asocia el archivo elegido a la app.
     const b = new P.PickerBuilder().setAppId(CLIENT_ID.split('-')[0]).setOAuthToken(getToken()).setOrigin(location.origin).setLocale('es').setMaxItems(1).setSize(Math.min(innerWidth - 16, 720), Math.min(innerHeight - 16, 620))

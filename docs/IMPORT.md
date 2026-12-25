@@ -1,6 +1,6 @@
 # Importar extractos, escanear recibos y dictar gastos
 
-Los archivos y las fotos se leen en el dispositivo. No se envían ni se guardan; solo llega a la hoja lo que la persona confirma. La voz es distinta: la convierte en texto el navegador, que suele enviar el audio a un servicio suyo.
+Los archivos y las fotos se leen en el dispositivo. Solo llega a la hoja lo que la persona confirma, y los originales no se guardan, salvo los extractos en PDF que se elija [guardar en Drive](#guardar-los-extractos-en-drive). La voz es distinta: la convierte en texto el navegador, que suele enviar el audio a un servicio suyo.
 
 ## Recorrido de un extracto
 
@@ -78,9 +78,26 @@ Si varias subcategorías encajan por igual, propone la categoría y avisa de que
 
 ## Maquetas de PDF
 
-Se identifican por su forma: saldo anterior y nuevo; saldos con S y H; columnas con saldo por fila. Con cualquier otra se leen las líneas que empiezan por una fecha y terminan en un importe, y se avisa de que hay que comprobarlas. Un PDF escaneado, sin texto, no se puede importar.
+Se identifican por su forma: saldo anterior y nuevo; saldos con S y H; columnas con saldo por fila. Con cualquier otra se leen las líneas que empiezan por una fecha y terminan en un importe, y se avisa de que hay que comprobarlas. Un PDF escaneado, sin texto, no se puede importar, pero sí guardar en Drive con su saldo final escrito a mano.
 
 Los formatos admitidos se han elegido por ser habituales. No indican qué bancos usa nadie. Los ejemplos de `tests` son inventados.
+
+## Guardar los extractos en Drive
+
+La pantalla «Extractos» tiene dos caminos:
+
+- **El del mes.** Es la importación normal de un PDF. Compara el saldo final y, en el mismo «Guardar», sube el original. Primero se guardan los movimientos: si luego falla la subida, el PDF queda pendiente en «Extractos» y lo importado no se repite.
+- **Los antiguos.** Se eligen varios PDF a la vez. No añaden movimientos ni cambian saldos. La app propone cuenta y mes de cada uno por su contenido o, si no se lee, por el nombre del archivo; lo que falte se completa antes de guardar.
+
+Reglas (`src/domain/statements.js`, `src/usecases/statements.js`):
+
+- Los archivos van a `Extractos de Remanso/<año>/<mes> <cuenta>.pdf`. La carpeta se crea con el primero y se puede cambiar de nombre o de sitio en Drive: la app la recuerda por su identificador.
+- El mismo archivo no se guarda dos veces: se reconoce por su huella, no por su nombre. Si ya hay otro distinto de esa cuenta y ese mes, se avisa y queda sin marcar.
+- El saldo final se compara con el de la app en esa fecha. Si coincide, la cuenta queda comprobada ese día. Si no, se dice la diferencia. No se compara si la cuenta empieza más tarde en la app.
+- Un mes se da por pendiente si ya ha terminado y hay extractos anteriores de esa cuenta. Desde el día 3 se avisa en Inicio del que falte del mes pasado.
+- Repetir una subida cortada no la duplica: el identificador del archivo se reserva antes de enviarlo.
+- Límite: 5 MB por archivo.
+- «Quitar» manda el PDF a la papelera de Drive y borra su apunte. Los movimientos se quedan.
 
 ## Recibos
 

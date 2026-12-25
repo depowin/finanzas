@@ -33,7 +33,11 @@ import { shift } from './ui/reorder.js';
 import { onPull } from './ui/pull.js';
 import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, rowOptions, savedFormats, startImport } from './ui/import.js';
 import { known, openAccount, pairOptions, pickPair, startReview, toPairs } from './ui/gathered.js';
+import { addItem, keepCopy, pdfItem, pdfPlace, readItem, setItem, startArchive, states } from './ui/statements.js';
+import { DriveFiles, FolderError } from './data/drive-files.js';
+import { FOLDER, savedStatements } from './domain/statements.js';
 import { readFile, useColumns } from './import/read.js';
+import { forgetStatement, keepStatement } from './usecases/statements.js';
 import { rememberGathered } from './usecases/gathered.js';
 import { importChanges, undoImport } from './usecases/importing.js';
 import { guess } from './import/classify.js';
@@ -49,8 +53,9 @@ if (self !== top) { document.body.textContent = 'Abre la app directamente en su 
 const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
+const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', sort: freshSorting(), folds: new Set(), queue: [], arrived: 0 });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0 });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false, voice = null;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -76,7 +81,7 @@ function draw(focus) {
     const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
     const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
     main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section)); render($('#tabs'), tabs(section, s.canEdit));
-    mount(i => PAGES[view](s, i)); settle(); paintChart();
+    mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience();
   }
   still(); if (focus) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
@@ -176,10 +181,15 @@ const ACTIONS = {
   'set-back': () => { const { imp } = memory; if (imp.step === 'review') toPairs(s, imp); else imp.step = 'accounts'; draw(true); }, 'set-next': () => nextAccount(),
   'pick-pair': async b => { const key = b.dataset.id, { imp } = memory, what = await pickFor(pairOptions(s, key)); if (what === undefined || memory.imp !== imp) return; pickPair(imp, key, what); const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); $(`[data-do=pick-pair][data-id="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); },
   'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
+  'paper-save': savePapers, 'paper-cancel': () => { memory.arch = null; draw(true); }, 'paper-unread': () => { const { unread } = memory; Object.assign(memory, { unread: null, fileError: '' }); location.hash = 'extractos'; return addPapers([unread]); },
+  'paper-folder': async () => { const { arch } = memory, id = await withSession(() => auth.pickFolder(arch.folder)); if (!id) return; if (id !== arch.folder) { arch.error = 'Esa es otra carpeta. Elige la que aparece en la ventana.'; return repaper(); } await savePapers(); },
+  paper: b => openForm('paper', { id: b.dataset.id }),
+  'paper-remove': b => { const x = savedStatements(s.config).find(o => o.hash === b.dataset.id); return x && confirm(`¿Quitar «${x.name}»? El PDF irá a la papelera de Drive y los movimientos se quedan como están.`) && act(async () => { await drive.trash(x.file); await state.data.commit(forgetStatement(s.model, x.hash)); }, 'Extracto quitado'); },
   'more-months': () => { memory.months += 6; keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
   dictate, 'drop-shared': async () => { await discard(); state.shared = []; draw(); say('Descartado'); },
   'shared-receipt': () => { const { file, batch } = form.data; openForm('movement', { batch }); return scan(file); },
+  'shared-archive': () => { const pdfs = [form.data.file, ...memory.queue.filter(x => x.kind === 'pdf').map(x => x.file)]; memory.queue = memory.queue.filter(x => x.kind !== 'pdf'); $('#dlg').close(); location.hash = 'extractos'; return addPapers(pdfs); },
   'shared-statement': () => { const { file } = form.data; openStatement(file); $('#dlg').close(); },
   close: () => $('#dlg').close()
 };
@@ -255,7 +265,7 @@ async function receive() {
 }
 function nextShared() {
   if (!s || !memory.queue.length || $('dialog[open]')) return; const { kind, file } = memory.queue.shift(), n = memory.arrived, batch = n > 1 ? `${n - memory.queue.length} de ${n}` : '';
-  if (kind === 'table') return openStatement(file); if (kind === 'pdf') return openForm('shared', { file, batch }); openForm('movement', { batch }); scan(file);
+  if (kind === 'table') return openStatement(file); if (kind === 'pdf') return openForm('shared', { file, batch, more: memory.queue.filter(x => x.kind === 'pdf').length }); openForm('movement', { batch }); scan(file);
 }
 /** Los extractos se revisan de uno en uno, así que los demás no se abren. */
 function openStatement(file) { const { length } = memory.queue; memory.queue = []; location.hash = 'importar'; openFile(file); if (length) say('Los extractos se importan de uno en uno. Comparte los demás cuando acabes con este.'); }
@@ -289,9 +299,28 @@ async function scan(file) {
 /** Redibuja la revisión sin releer los datos ni perder el sitio. Un cambio invalida lo que se hubiera intentado guardar. */
 function review(focus) { memory.imp.sent = null; const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); if (focus) $(focus)?.focus({ preventScroll: true }); }
 async function openFile(file) {
-  const show = (busyFile, fileError = '') => { Object.assign(memory, { busyFile, fileError }); if (view === 'importar') keepScroll(); };
+  const show = (busyFile, fileError = '', unread = null) => { Object.assign(memory, { busyFile, fileError, unread }); if (view === 'importar') keepScroll(); };
   show('Leyendo el archivo…');
-  try { const read = await readFile(file, savedFormats(s.model), s.model.today); Object.assign(memory, { busyFile: '', fileError: '', imp: startImport(s, file, read) }); if (view === 'importar') draw(true); } catch (e) { show('', explain(e)); }
+  try { const read = await readFile(file, savedFormats(s.model), s.model.today); if (read.format === 'pdf') read.pdf = { ...await keepCopy(file), on: true }; Object.assign(memory, { busyFile: '', fileError: '', imp: startImport(s, file, read) }); if (view === 'importar') draw(true); } catch (e) { show('', explain(e), /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? file : null); }
+}
+/** Quién ve la carpeta de los extractos. Se mira una vez, sin pedir otra vez la sesión si ha caducado. */
+async function audience() {
+  const id = s.config[FOLDER]; if (!id || memory.folder?.id === id || !auth.getToken()) return; const mine = memory; mine.folder = { id, known: false };
+  try { mine.folder = { id, known: true, who: await drive.audience(id) }; if (memory === mine && view === 'extractos') repaper(); } catch { /* se sabrá la próxima vez */ }
+}
+/** Redibuja los extractos sin perder el sitio. */
+function repaper(focus) { if (view !== 'extractos') return; s = screen({ provider: state.data, user: state.user, model: s.model, memory }); const y = scrollY; render($('#main'), VIEWS.extractos(s)); scrollTo(0, y); if (focus) $(focus)?.focus({ preventScroll: true }); }
+/** Lee varios PDF para guardarlos sin importar sus movimientos. */
+async function addPapers(files) {
+  const arch = memory.arch ??= startArchive(), list = [...files]; for (const [i, file] of list.entries()) { arch.progress = `Leyendo ${i + 1} de ${list.length}…`; repaper(); try { addItem(arch, await readItem(s, file)); } catch { arch.error = `No se ha podido abrir «${file.name}».`; } if (memory.arch !== arch) return; }
+  arch.progress = ''; if (!arch.items.length) memory.arch = null; repaper();
+}
+const keepPaper = x => withSession(async () => { if (stale) { await state.data.load(); stale = false; } try { await keepStatement({ drive, data: state.data, email: state.user.email, model: () => buildModel(readData(state.data), today()) }, x); } catch (e) { if (e instanceof NetworkError) stale = true; throw e; } });
+/** Guarda en Drive los marcados, de uno en uno. Si algo falla, los que ya están no se repiten. */
+async function savePapers() {
+  const { arch } = memory, list = states(s, arch).filter(i => i.on).map(i => i.x); let n = 0; Object.assign(arch, { error: '', folder: null });
+  try { for (const x of list) { arch.progress = `Guardando ${n + 1} de ${list.length}…`; repaper(); await keepPaper(x); n++; prepare(); } } catch (e) { Object.assign(arch, { error: `${n ? `${n === 1 ? '1 guardado' : `${n} guardados`}. ` : ''}${explain(e)}`, folder: e instanceof FolderError ? e.folder : null }); }
+  arch.progress = ''; memory.folder = null; if (memory.arch !== arch || !state.data) return; if (!arch.error && !states(s, arch).some(i => !i.done)) memory.arch = null; if (n && !arch.error) say(n === 1 ? '1 extracto guardado en Drive' : `${n} extractos guardados en Drive`); if (view === 'extractos') draw(!memory.arch);
 }
 const said = ({ count, filled }) => [count === 1 ? '1 movimiento guardado' : count > 1 && `${count} movimientos guardados`, filled === 1 ? '1 categoría puesta' : filled > 1 && `${filled} categorías puestas`].filter(Boolean).join(' y ');
 /** Pasa a la siguiente cuenta del archivo o, si era la última, termina. */
@@ -301,14 +330,23 @@ function nextAccount() {
 }
 /** Guarda lo revisado. Antes relee el documento: otra persona puede haber importado lo mismo, o un intento anterior pudo llegar sin que se supiera. */
 async function saveImport() {
-  const { imp } = memory, shown = imp.count; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
-  if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
+  const { imp } = memory, shown = imp.count, place = imp.pdf && pdfPlace(s, imp), pdf = place?.on ? pdfItem(imp, place) : null; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
+  if (!shown) return pdf && savePdf(pdf, '', imp); if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
     sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format) : [])] });
   }
   const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), said(sent), true);
   if (imp.set) { imp.saved += sent.count + sent.filled; if (imp.at < imp.queue.length - 1) return nextAccount(); }
+  if (pdf && !await savePdf(pdf, said(sent), imp)) return;
   Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0) setPagerIndex(i); location.hash = 'movimientos';
+}
+
+/** Guarda el PDF que se acaba de revisar. Si no se puede, queda en Extractos para repetirlo; lo importado ya está a salvo. */
+async function savePdf(x, before, imp) {
+  say(`${before ? `${before}. ` : ''}Guardando el PDF…`); const { from, month } = x;
+  try { await keepPaper(x); prepare(); memory.folder = null; say(before ? `${before} y PDF guardado en Drive` : 'PDF guardado en Drive'); if (!before) { Object.assign(memory, { imp: null, lastAccount: imp.accountId }); location.hash = 'extractos'; } return true; } catch (e) {
+    memory.imp = null; memory.arch = { ...startArchive(), items: [{ ...x, from, month }], error: `${before ? `${before}, pero el PDF no se ha podido guardar en Drive. ` : ''}${explain(e)}`, folder: e instanceof FolderError ? e.folder : null }; say('El PDF no se ha podido guardar.'); location.hash = 'extractos'; return false;
+  }
 }
 
 document.addEventListener('click', async e => {
@@ -323,10 +361,17 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
-document.addEventListener('toggle', e => { const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
+document.addEventListener('toggle', e => { const paper = memory.arch?.items[e.target.dataset?.paper]; if (paper && e.target.isConnected) paper.open = e.target.open; const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {
   const t = e.target, f = t.form, { imp } = memory;
   if (t.id === 'import-file') { const file = t.files[0]; t.value = ''; return file && openFile(file); }
+  if (t.id === 'paper-files') { const files = [...t.files]; t.value = ''; return files.length && addPapers(files); }
+  if (t.dataset.paperOn) { memory.arch.items[+t.dataset.paperOn].on = t.checked; return repaper(`[data-paper-on="${t.dataset.paperOn}"]`); }
+  if (t.dataset.paperSet) {
+    const { name, dataset: { paperSet: n } } = t, typed = t.value.trim(), value = name === 'closing' ? typed ? parseMoney(typed) : null : typed; if ((name === 'closing' && typed && value === null) || (name === 'month' && typed && !/^20\d\d-(0[1-9]|1[0-2])$/.test(typed))) return say(name === 'month' ? 'Escribe el mes como 2026-11.' : 'Escribe el importe como 1234,56.');
+    memory.arch.items[+n].open = true; setItem(memory.arch, +n, name, value); return repaper(`[data-paper-set="${n}"][name=${name}]`);
+  }
+  if (t.id === 'import-pdf') { imp.pdf.on = t.checked; return review('#import-pdf'); }
   if (t.dataset.scan) { const file = t.files[0]; t.value = ''; return file && scan(file); }
   if (t.dataset.who) { imp.who.set(t.dataset.who, t.value); imp.pairs = null; const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); return $(`[data-who="${CSS.escape(t.dataset.who)}"]`)?.focus({ preventScroll: true }); }
   if (t.id === 'import-account') { imp.accountId = t.value; imp.choices = new Map(); imp.unsorted = null; imp.start = notMoved(); chooseInvestment(s, imp); return review('#import-account'); }

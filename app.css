@@ -126,6 +126,12 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 /* Archivo con varias cuentas: qué es cada una de las suyas */
 .rows>.match{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 0 16px}.match p{overflow-wrap:anywhere}.match p:first-child{font-weight:600}.match p small{font-weight:400}.match .dim{font-size:15px;line-height:1.45}
 @media(min-width:720px){.rows>.match{grid-template-columns:minmax(0,1fr) 300px;align-items:center;gap:20px}}
+/* Extractos guardados en Drive */
+.two-ways{display:grid;gap:14px}.two-ways section{background:var(--soft);border-radius:18px;padding:18px 20px;display:grid;gap:8px;justify-items:start;align-content:start}.two-ways h2{margin:0}.two-ways .btn{margin-top:6px}
+.year{margin-top:22px}.year>ul>li{padding:10px 0 14px}.year>ul>li+li{border-top:1px solid var(--line)}.year p{margin:0;font-weight:500;overflow-wrap:anywhere}.twelve{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:8px 0 0;padding:0;list-style:none}.m{display:grid;place-items:center;height:46px;border-radius:9px;font-size:14px;font-weight:600;color:var(--dim)}.m.missing{border:2px dashed light-dark(#8a7391,#8f80c9)}.m.none,.m.later{font-weight:400;opacity:.65}
+.m button{display:grid;place-items:center;align-content:center;width:100%;height:100%;border:0;padding:0;border-radius:9px;background:var(--t);color:var(--dark);font-size:14px;font-weight:600;line-height:1.15}.m .ic{width:14px;height:14px;stroke-width:3}
+.rows>.paper{display:block;padding:12px 0}.paper .check{align-items:start;gap:14px;cursor:pointer}.paper .check input{flex:none;margin:2px 0 0}.paper .linked,.paper details{margin-left:36px}.paper .linked{margin-top:6px}.paper .fields{padding:4px 0 8px}.paper .acts{margin-top:10px}.after-error{margin-top:12px}
+@media(min-width:720px){.two-ways{grid-template-columns:1fr 1fr}.twelve{gap:6px;max-width:760px}.m{height:48px}}
 
 /* Cuentas e inversiones */
 a.acc{text-decoration:none;color:inherit;touch-action:manipulation}.acc b,.acc small{display:block}.acc b{font-weight:600;line-height:1.3;overflow-wrap:anywhere}.accs>li:not(.swipe)>.acc{height:100%}

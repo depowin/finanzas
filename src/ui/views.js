@@ -11,10 +11,11 @@ import { MONTH_VIEWS } from './month.js';
 import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
 import { sortingView } from './sorting.js';
+import { statementsView } from './statements.js';
 import { getMode } from './theme.js';
 import { countOf } from './inbox.js';
 
-export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
+export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['extractos', 'Extractos'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
 /** shared: lo que ha llegado con «Compartir» y espera a que alguien entre. */
@@ -40,8 +41,8 @@ function settingsView(s) {
     <section><h2>Documento</h2><ul class="set"><li><div><h3>Copia de seguridad</h3><p class="dim">Descarga todo, con su historial. El archivo no va cifrado: guárdalo en un lugar privado.</p></div>${button('Descargar', 'export')}</li><li><div><h3>Cambiar de documento</h3><p class="dim">El actual sigue en Google Drive</p></div>${button('Cambiar', 'change')}</li></ul></section>
     <section><h2>Sesión</h2><ul class="set"><li><div><h3>${s.user.email}</h3><p class="dim">Al salir se borran los datos de la memoria. En este dispositivo nunca se guardan movimientos ni claves.</p></div>${button('Cerrar sesión', 'out')}</li><li><div><h3>Desvincular la app</h3><p class="dim">Retira el permiso concedido en Google</p></div>${button('Desvincular', 'revoke')}</li></ul></section></div></div>`;
 }
-const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'presupuestos', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView };
+const moreView = () => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'extractos', 'presupuestos', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${t}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, extractos: statementsView };
 /** Importar y asignar categorías no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
 const place = view => view === 'importar' || view === 'asignar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 

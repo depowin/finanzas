@@ -1,4 +1,5 @@
 // Reúne lo que necesitan las pantallas: datos del modelo, nombres y lo que la persona tiene abierto.
+import { overdue, savedStatements } from '../domain/statements.js';
 import { inOrder } from '../domain/accounts.js';
 import { categoryTree } from '../domain/categories.js';
 import { formatDate } from '../domain/dates.js';
@@ -48,6 +49,8 @@ export function screen({ provider, user, model, memory }) {
     /** Sueldos de final de mes que todavía cuentan para su mes, y el que falta si las cuentas empezaron con este mes. */
     get strays() { return paysFound ??= strays(model).list; }, get firstPay() { return firstPay === undefined ? firstPay = firstSalary(model) : firstPay; },
     /** Gastos guardados en una cuenta de inversión. */
+    /** Extractos del mes pasado que faltan en las cuentas de las que se suelen guardar. */
+    get overdue() { return overdue(model.accounts, savedStatements(data.config), model.today); },
     get misplaced() { return astray ??= misplaced(model); },
     /** Mes para el que cuenta una fecha: «enero 2027». */
     monthOf: date => { const p = periodOf(model.calendar, date); return p ? PERIOD(p) : formatDate(date); },
