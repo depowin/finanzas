@@ -29,6 +29,7 @@ import { newId } from './data/schema.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { settle } from './ui/swipe.js';
+import { shift } from './ui/reorder.js';
 import { onPull } from './ui/pull.js';
 import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, rowOptions, savedFormats, startImport } from './ui/import.js';
 import { readFile, useColumns } from './import/read.js';
@@ -131,6 +132,8 @@ const ACTIONS = {
   'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
+  'order-accounts': () => openForm('order-accounts', {}),
+  'move-row': b => { const li = b.closest('li'), up = b.dataset.id === 'up', name = li.querySelector('.what').textContent; if (!shift(li, up)) return; if (!(up ? li.previousElementSibling : li.nextElementSibling)) li.querySelector(`[data-id=${up ? 'down' : 'up'}]`).focus(); $('#order-said').textContent = (`${name}, en el puesto ${[...li.parentElement.children].indexOf(li) + 1}`); },
   balance: b => openForm('balance', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
   'delete-account': b => erase('Accounts', b.dataset.id, 'Cuenta borrada'),
   rule: b => openForm('rule', { kind: b.dataset.kind, rule: state.data.get(b.dataset.kind === 'income' ? 'IncomeRules' : 'RecurringExpenses', b.dataset.id) }),

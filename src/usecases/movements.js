@@ -4,6 +4,7 @@ import { AppError } from '../data/errors.js';
 import { periodOf } from '../domain/periods.js';
 import { formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
+import { ACCOUNT_ORDER } from '../domain/accounts.js';
 import { assertSpends } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
@@ -60,6 +61,11 @@ export const skipOccurrence = o => [{ table: 'Transactions', op: 'discard', reco
 export function checkBalance(model, accountId, real) {
   const a = model.accounts.find(x => x.id === accountId), diff = real - a.balance; assertOpen(model, model.today); assertAccount(model, accountId, model.today);
   return { diff, changes: [{ table: 'BalanceChecks', op: 'create', record: { accountId, date: model.today, balance: real } }, ...(diff ? [{ table: 'Transactions', op: 'create', record: { accountId, bankDate: model.today, budgetDate: model.today, description: a.type === 'investment' ? 'Cambio de valor de las inversiones' : 'Ajuste al saldo real', amount: diff, type: 'adjustment', status: 'posted' } }] : [])] };
+}
+/** Guarda en qué orden se ven las cuentas. Es el mismo para toda la familia. */
+export function orderAccounts({ data }, ids) {
+  const value = ids.join(','), old = data.configRows.find(r => r.key === ACCOUNT_ORDER); if (value.length > 1000) throw new AppError('Hay demasiadas cuentas para guardar su orden.');
+  return old?.value === value ? [] : [change('Config', { ...(old ?? { id: newId(), key: ACCOUNT_ORDER }), value })];
 }
 export function saveAccount(model, record) {
   const old = record.version ? model.data.accounts.find(a => a.id === record.id) : null, moved = !old || old.openingBalance !== record.openingBalance || old.openingDate !== record.openingDate;

@@ -3,8 +3,9 @@ import { html, render } from './html.js';
 import { categoryField } from './picker.js';
 import { FREQUENCY } from './plan.js';
 import { button, money, movementRow, PERIOD, sums } from './common.js';
-import { icon, jar, look } from './drawings.js';
+import { icon, jar, look, TINT } from './drawings.js';
 import { canListen } from './voice.js';
+import { grouped } from '../domain/accounts.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { addDays, formatDate, shortDate } from '../domain/dates.js';
 import { breakdown } from '../domain/breakdown.js';
@@ -12,7 +13,7 @@ import { periodOf } from '../domain/periods.js';
 import { snapshot } from '../domain/closing.js';
 import { AppError } from '../data/errors.js';
 import { newId } from '../data/schema.js';
-import { budgetDateFor, checkBalance, reserveBalance, saveAccount, saveMovement } from '../usecases/movements.js';
+import { budgetDateFor, checkBalance, orderAccounts, reserveBalance, saveAccount, saveMovement } from '../usecases/movements.js';
 import { canSplit, joinPair, missingSide, moveBetween, otherSides, settlePairs } from '../usecases/transfers.js';
 import { contribute, release, saveReserve, useSavings } from '../usecases/reserves.js';
 import { nextDate, saveBudget, saveManualPeriod, savePeriodType, saveRule } from '../usecases/planning.js';
@@ -28,6 +29,8 @@ import { modelAfter } from '../usecases/starting.js';
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
 const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
 const named = list => [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')).map(x => [x.id, x.name]);
+/** Las cuentas ya vienen en el orden que ha elegido la familia. */
+const listed = list => list.map(a => [a.id, a.name]);
 const field = (label, name, attrs) => html`<label>${label}<input name="${name}" ${attrs}></label>`;
 const select = (label, name, list, value) => html`<label>${label}<select name="${name}">${options(list, value)}</select></label>`;
 const amountField = (label, name, cents, required = true) => field(label, name, html`inputmode="text" autocomplete="off" placeholder="0,00" ${required ? 'required' : ''} value="${cents === null || cents === undefined ? '' : moneyInput(cents)}"`);
@@ -41,7 +44,7 @@ const active = s => s.accounts.filter(a => a.status === 'active');
 export const usual = s => { const list = active(s).filter(canSpend); return (list.find(a => a.id === s.lastAccount) ?? list.find(a => a.type === 'bank') ?? list[0] ?? active(s)[0])?.id; };
 const keep = (s, id) => s.accounts.filter(a => a.status === 'active' || a.id === id);
 /** Cuentas que se ofrecen según el tipo. Un gasto no sale de una de inversión: si estaba en una, hay que elegir otra. */
-export function accountsFor(s, type, current) { const list = keep(s, current), ok = type === 'expense' ? list.filter(canSpend) : list; return [...(!ok.length || (current && !ok.some(a => a.id === current)) ? [['', 'Elige la cuenta']] : []), ...named(ok)]; }
+export function accountsFor(s, type, current) { const list = keep(s, current), ok = type === 'expense' ? list.filter(canSpend) : list; return [...(!ok.length || (current && !ok.some(a => a.id === current)) ? [['', 'Elige la cuenta']] : []), ...listed(ok)]; }
 export const periodChoices = (s, date, also = '') => { const { model } = s, own = periodOf(model.calendar, date), open = [...model.periods.filter(p => !p.closed), model.next].filter(p => p !== own); const near = open.sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(date)) - Math.abs(Date.parse(b.from) - Date.parse(date))).slice(0, 3); if (also && !near.some(p => p.from === also)) near.push(periodOf(model.calendar, also)); near.sort((a, b) => a.from.localeCompare(b.from)); return [['', own ? `${own.name} ${own.label}, el de su fecha` : 'El de su fecha'], ...near.map(p => [p.from, `${p.name} ${p.label}`])]; };
 /** Mes para el que cuenta por sí solo lo que hay en el formulario: el siguiente si es un sueldo de final de mes; si no, vacío, el de su fecha. */
 export function ownPeriod(s, now) { const date = now.get('date'), type = now.get('type'); if (!date || !type) return ''; const counts = s.model.salaries.dateFor({ type, categoryId: now.get('categoryId') || null, description: text(now, 'description') }, date); return counts === date ? '' : counts; }
@@ -106,7 +109,7 @@ export const FORMS = {
         ${categoryField(s, t?.categoryId, { only: 'expense income' })}
         <p class="dim full" id="period-hint" role="status" hidden></p>
         ${others > 0 && html`<label class="check" data-twins="${t.categoryId ?? ''}" hidden><input type="checkbox" name="twins" ${t.categoryId ? '' : 'checked'}> ${t.categoryId ? 'Cambiar' : 'Ponerla'} también ${others === 1 ? 'el otro movimiento' : `los otros ${others} movimientos`} de «${t.merchant || t.description}»</label>`}
-        <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId" required>${options(accountsFor(s, type, from), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(named(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
+        <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId" required>${options(accountsFor(s, type, from), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(listed(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
         ${check('posted', 'Ya está hecho en el banco', virtual || (!planned && (!t || t.status === 'posted')), only)}
         <details ${only} ${t && !virtual && (t.notes || t.merchant || refund || s.uses.has(t.id)) || (shift && !byItself) || (virtual && t.reserveId) ? 'open' : ''}><summary>Más opciones</summary><div class="more">
           <label>Cuenta para<select name="period">${options(choices, shift)}</select></label>
@@ -137,7 +140,7 @@ export const FORMS = {
   /** Gastos que se guardaron en una cuenta de inversión. Se pasan a la del banco de la que salieron, solo los marcados. */
   misplaced: {
     open(s) {
-      const { list, rules, closed, usual: from } = s.misplaced, name = id => s.accounts.find(a => a.id === id)?.name, banks = named(active(s).filter(canSpend)), shut = closed > 0 && html`<p class="note-line">${closed === 1 ? 'Hay otro en un mes cerrado' : `Hay otros ${closed} en meses cerrados`}. Para pasar${closed === 1 ? 'lo' : 'los'}, reabre antes el mes en Informes.</p>`;
+      const { list, rules, closed, usual: from } = s.misplaced, name = id => s.accounts.find(a => a.id === id)?.name, banks = listed(active(s).filter(canSpend)), shut = closed > 0 && html`<p class="note-line">${closed === 1 ? 'Hay otro en un mes cerrado' : `Hay otros ${closed} en meses cerrados`}. Para pasar${closed === 1 ? 'lo' : 'los'}, reabre antes el mes en Informes.</p>`;
       if (!list.length && !rules.length) return html`<h2 id="dlg-t">Gastos en inversión</h2><p>Ningún gasto está en una cuenta de inversión.</p>${shut}<div class="acts">${button('Cerrar', 'close')}</div>`;
       const item = (id, title, note, amount, on, more) => html`<li class="imp"><label class="check"><input type="checkbox" name="wrong" value="${id}" ${on ? 'checked' : ''}><span class="what"><span>${title}</span><small class="dim">${note}</small></span></label>${money(amount)}${more}</li>`;
       return form('Gastos en inversión', html`<p>Un gasto sale siempre de una cuenta del banco. Los que marques pasan a la cuenta que elijas, con su fecha, su importe y su categoría.</p>${banks.length ? select('Salieron de', 'accountId', from || banks.length === 1 ? banks : [['', 'Elige la cuenta'], ...banks], from) : html`<p class="note-line">Añade antes la cuenta del banco de la que salieron.</p>`}<p class="effect" role="status" id="move-effect"></p>
@@ -167,6 +170,12 @@ export const FORMS = {
   'sort-moves': {
     open: (s, { group: g }) => html`<h2 id="dlg-t">${g.name}</h2><p class="total listed"><span>${g.list.length === 1 ? '1 movimiento' : `${g.list.length} movimientos`}</span>${money(g.total)}</p><ul class="rows">${g.list.map(t => movementRow(s, t))}</ul><div class="acts shut">${button('Cerrar', 'close')}</div>`,
     draft: () => ({})
+  },
+  /** Ordenar las cuentas dentro de su grupo. El orden es el de las filas en la página. */
+  'order-accounts': {
+    open: s => form('Ordenar las cuentas', html`<p>Arrastra cada cuenta por la izquierda o usa las flechas. Se verán así en toda la app.</p>${grouped(active(s)).filter(g => g.list.length > 1).map(g => html`<section><h3 class="lid" style="--t:${TINT[g.type]}">${g.name}</h3><ul class="rows order">${g.list.map(a => html`<li><span class="grip">${icon('asa')}</span><span class="what">${a.name}</span>${button(icon('right'), 'move-row', { id: 'up', aria: `Subir ${a.name}` }, 'step up')}${button(icon('right'), 'move-row', { id: 'down', aria: `Bajar ${a.name}` }, 'step')}<input type="hidden" name="order" value="${a.id}"></li>`)}</ul></section>`)}<p class="dim">Para pasar una cuenta a otro grupo, edítala y cambia su tipo.</p><p class="sr" role="status" id="order-said"></p>`),
+    draft: () => ({}),
+    save: (s, f) => ({ changes: orderAccounts(s.model, [...f.getAll('order'), ...s.accounts.map(a => a.id).filter(id => !f.getAll('order').includes(id))]), message: 'Cuentas ordenadas' })
   },
   account: {
     open: (s, { a }) => form(a ? 'Editar cuenta' : 'Añadir cuenta', html`${field('Nombre', 'name', html`maxlength="80" required value="${a?.name ?? ''}"`)}${select('Tipo', 'type', Object.entries(ACCOUNT_TYPES), a?.type ?? 'bank')}<div class="pair">${amountField('Saldo inicial (€)', 'openingBalance', a?.openingBalance)}${field('Fecha del saldo', 'openingDate', html`type="date" required value="${a?.openingDate ?? s.model.today}"`)}</div><p class="dim">El saldo que tenía al empezar ese día. Los movimientos se anotan desde entonces.</p>${check('liquid', 'Se puede usar al momento', !a || a.liquid)}${a && check('closed', 'Cuenta cerrada', a.status === 'closed')}`, 'Guardar cuenta', a && button('Borrar', 'delete-account', { id: a.id }, 'btn neg')),
@@ -309,7 +318,7 @@ export const FORMS = {
   'write-salary': {
     open(s) {
       const x = s.firstPay; if (!x) return firstDone(); const month = PERIOD(x.period), account = s.accounts.find(a => a.id === x.accountId);
-      return form(`El sueldo con el que empezó ${x.period.name.toLowerCase()}`, html`<p>${startsWith(x)} No está entre tus movimientos porque «${account?.name}» empieza en la app el ${formatDate(account?.openingDate)}: ese dinero va dentro de su saldo inicial.</p>${others(x)}${x.closed > 0 && html`<p class="note-line">En esos días hay ingresos en un mes cerrado. Si el sueldo es uno de ellos, reabre antes el mes en Informes.</p>`}<p>Si escribes cuánto fue, contará como ingreso de ${month}. Los próximos llegan al importar, sin escribirlos.</p>${field('Descripción', 'description', html`maxlength="120" required value="${x.name}"`)}<div class="pair">${amountField('Importe (€)', 'amount', null)}${field('Día en que entró', 'date', html`type="date" required min="${x.from}" max="${addDays(x.period.from, 4)}" value="${x.date}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, x.accountId)), x.accountId)}<p class="effect" role="status" id="first-effect"></p>`, 'Guardar', button('No hace falta', 'no-first-salary'));
+      return form(`El sueldo con el que empezó ${x.period.name.toLowerCase()}`, html`<p>${startsWith(x)} No está entre tus movimientos porque «${account?.name}» empieza en la app el ${formatDate(account?.openingDate)}: ese dinero va dentro de su saldo inicial.</p>${others(x)}${x.closed > 0 && html`<p class="note-line">En esos días hay ingresos en un mes cerrado. Si el sueldo es uno de ellos, reabre antes el mes en Informes.</p>`}<p>Si escribes cuánto fue, contará como ingreso de ${month}. Los próximos llegan al importar, sin escribirlos.</p>${field('Descripción', 'description', html`maxlength="120" required value="${x.name}"`)}<div class="pair">${amountField('Importe (€)', 'amount', null)}${field('Día en que entró', 'date', html`type="date" required min="${x.from}" max="${addDays(x.period.from, 4)}" value="${x.date}"`)}</div>${select('Cuenta', 'accountId', listed(keep(s, x.accountId)), x.accountId)}<p class="effect" role="status" id="first-effect"></p>`, 'Guardar', button('No hace falta', 'no-first-salary'));
     },
     draft: s => ({ categoryId: s.firstPay?.categoryId ?? null }),
     save: (s, f, d) => ({ changes: addFirstSalary(s.model, { ...d, amount: cents(f, 'amount'), date: f.get('date'), accountId: f.get('accountId'), description: text(f, 'description') }), message: 'Sueldo anotado', pour: true })

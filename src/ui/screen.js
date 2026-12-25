@@ -1,4 +1,5 @@
 // Reúne lo que necesitan las pantallas: datos del modelo, nombres y lo que la persona tiene abierto.
+import { inOrder } from '../domain/accounts.js';
 import { categoryTree } from '../domain/categories.js';
 import { formatDate } from '../domain/dates.js';
 import { forecast } from '../domain/forecast.js';
@@ -23,7 +24,7 @@ export function screen({ provider, user, model, memory }) {
   for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
   const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
-    ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: model.accounts.slice().sort(byName), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
+    ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: inOrder(model.accounts, data.config), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
     uses: new Map(data.reserveMovements.filter(m => m.kind === 'use').map(m => [m.transactionId, m.reserveId])),
     tree, category: id => categories.get(id),
