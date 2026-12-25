@@ -11,7 +11,7 @@ import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { splitTransfer } from './usecases/transfers.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
-import { noFirstSalary } from './usecases/salaries.js';
+import { noFirstSalary } from './usecases/first-salary.js';
 import { deleteCategory, joinCategories, removal, sameName, saveCategory } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
 import { button } from './ui/common.js';
@@ -157,7 +157,7 @@ const ACTIONS = {
   'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
-  salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm('first-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
+  salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm(s.firstPay?.found.length ? 'first-salary' : 'write-salary', {}), 'write-salary': () => openForm('write-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
   'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
@@ -303,7 +303,7 @@ document.addEventListener('click', async e => {
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (['first-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
 document.addEventListener('toggle', e => { const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {

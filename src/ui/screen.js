@@ -9,7 +9,8 @@ import { look } from './drawings.js';
 import { notices } from './views.js';
 import { buildBook } from '../import/classify.js';
 import { toRefine, toSort, unsorted } from '../usecases/sorting.js';
-import { firstSalary, strays } from '../usecases/salaries.js';
+import { firstSalary } from '../usecases/first-salary.js';
+import { strays } from '../usecases/salaries.js';
 import { canSplit, likelyPairs } from '../usecases/transfers.js';
 
 const PAST = 6, FUTURE = 8;

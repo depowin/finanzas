@@ -158,7 +158,7 @@ a.acc{text-decoration:none;color:inherit;touch-action:manipulation}.acc b,.acc s
 textarea{width:100%;font:inherit;color:inherit;background:var(--field);border:2px solid var(--line);border-radius:12px;padding:12px;resize:vertical}
 .sublimits{margin-top:12px}.sublimits button,.sublimits li>div{display:block;width:100%;padding:4px 0;border:0;background:none;text-align:left}.sublimits .bar{height:12px;border-radius:6px}.sublimits .l{gap:12px}.sublimits .l>:last-child{white-space:nowrap}
 .spend .subs{margin:6px 0 4px;font-size:15px;color:var(--dim)}.spend .subs li{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.spend>li>button .bar{height:14px}
-.legs{display:grid;gap:8px;margin-bottom:4px}.legs li{display:flex;justify-content:space-between;gap:14px;font-weight:600}.legs li>span{min-width:0;overflow-wrap:anywhere}.legs small{display:block;font-weight:400}dialog .imp .what small{display:block}dialog .imp>.num{padding-top:4px}
+.legs{display:grid;gap:8px;margin-bottom:4px}.legs li{display:flex;justify-content:space-between;gap:14px;font-weight:600}.legs li>span{min-width:0;overflow-wrap:anywhere}.legs small{display:block;font-weight:400}dialog .imp .what small{display:block}dialog .imp:has(div.check) div.check{cursor:default}dialog .imp:has(div.check) select{margin-left:0}dialog .imp>.num{padding-top:4px}
 
 /* Elegir y asignar categorías */
 #pick{height:92dvh;padding-top:20px}#pick h2{outline:0;overflow-wrap:anywhere}#pick h3{margin:20px 0 8px}
@@ -174,4 +174,4 @@ textarea{width:100%;font:inherit;color:inherit;background:var(--field);border:2p
 @media(min-width:720px){#pick{height:min(760px,90dvh);padding-top:24px}.pickbar{top:-24px;margin:0 -28px;padding-inline:28px}.imp .catpick{grid-column:2;grid-row:1;margin:0}.sorting .imp:has(div.check) .catpick{margin-left:0}.todo{max-width:560px}}
 /* Sueldos de final de mes */
 .boxes{border:0;padding:0;margin:0;min-width:0}.boxes legend{font-weight:600;padding:0}.effect{background:var(--soft);border-radius:14px;padding:12px 16px;font-weight:600}
-@media(min-width:720px){dialog .rows>.imp{grid-template-columns:1fr auto}dialog .rows>.imp>.num{grid-column:2}}
+@media(min-width:720px){dialog .rows>.imp{grid-template-columns:1fr auto}dialog .rows>.imp>.num{grid-column:2}dialog .rows>.imp select{grid-column:1/-1;grid-row:auto}}

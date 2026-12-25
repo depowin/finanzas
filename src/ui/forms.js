@@ -20,7 +20,8 @@ import { addSubs, recategorize, saveCategory, twins, usualSubs } from '../usecas
 import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../usecases/budget-list.js';
 import { nextToClose, reopenPeriod } from '../usecases/closing.js';
 import { saveCategoryRule } from '../usecases/importing.js';
-import { addFirstSalary, firstSalary, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
+import { dayOf, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
+import { addFirstSalary, alike, chooseFirstSalary, salaryCategories } from '../usecases/first-salary.js';
 import { modelAfter } from '../usecases/starting.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
@@ -70,6 +71,13 @@ function reviewed(f, blocks) {
 }
 /** Límite de cada categoría mientras se revisa, { before, after }; null si algún importe está a medias. */
 export function reviewTotals(s, f, blocks) { try { return reviewed(f, blocks).map(b => rootLimit(s.model, b)); } catch { return null; } }
+
+const firstDone = () => html`<h2 id="dlg-t">Sueldo con el que empezó el mes</h2><p>Ya está anotado.</p><div class="acts">${button('Cerrar', 'close')}</div>`;
+const startsWith = x => `${x.period.name} se empieza con el sueldo que entró a finales del mes anterior.`;
+/** Los sueldos que ya se han cobrado este mes y cuentan para el siguiente, para que no se confundan con el que falta. */
+const others = x => x.later.length > 0 && html`<p class="note-line">${x.later.length === 1 ? 'No es' : 'No son'} ${x.later.map((t, i) => html`${i ? ', ni ' : ''}«${t.description}», del ${formatDate(dayOf(t))}`)}: ${x.later.length === 1 ? 'ese cuenta' : 'esos cuentan'} para el mes siguiente.</p>`;
+/** Los marcados como sueldo: identificador → categoría, vacía si no hay ninguna de sueldo. */
+const pickedPays = (f, ids) => new Map(ids.map(id => [id, f.get(`pay-${id}`)]).filter(([, v]) => v).map(([id, v]) => [id, v === 'yes' ? '' : v]));
 
 /** Lo escrito en el formulario, como una fila del banco, para proponerle categoría. */
 export const movementText = (f, t) => ({ payee: text(f, 'description'), text: [text(f, 'merchant'), text(f, 'notes')].filter(Boolean).join(' '), kind: '', amount: t?.amount ?? (f.get('type') === 'income' ? 1 : -1) });
@@ -265,13 +273,23 @@ export const FORMS = {
     draft: s => ({ ids: strays(s.model).list.map(x => x.t.id) }),
     save(s, f, { ids }) { const chosen = new Set(f.getAll('salary')), n = chosen.size; return { changes: settleStrays(s.model, ids, chosen), message: !n ? 'Se quedan en su mes' : n === 1 ? '1 sueldo pasado al mes siguiente' : `${n} sueldos pasados al mes siguiente`, pour: true }; }
   },
-  /** El sueldo con el que empezó el primer mes está dentro del saldo inicial: se saca de ahí para que cuente como ingreso. */
+  /** El sueldo con el que empezó el mes, entre los ingresos ya guardados: se elige y pasa a contar como tal. */
   'first-salary': {
     open(s) {
-      const x = firstSalary(s.model); if (!x) return html`<h2 id="dlg-t">Sueldo del primer mes</h2><p>Ya está anotado.</p><div class="acts">${button('Cerrar', 'close')}</div>`;
-      return form(`Sueldo de ${PERIOD(x.period)}`, html`<p>${x.period.name} se empieza con el sueldo que entró a finales del mes anterior. Ahora está dentro del saldo inicial de la cuenta, así que no figura como ingreso.</p>${field('Descripción', 'description', html`maxlength="120" required value="${x.name}"`)}<div class="pair">${amountField('Importe (€)', 'amount', null)}${field('Día en que entró', 'date', html`type="date" required min="${x.from}" max="${addDays(x.period.from, 4)}" value="${x.date}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, x.accountId)), x.accountId)}<p class="effect" role="status" id="first-effect"></p>`, 'Guardar', button('No hace falta', 'no-first-salary'));
+      const x = s.firstPay; if (!x) return firstDone(); const kinds = salaryCategories(s.model), month = PERIOD(x.period), only = x.found.length === 1, all = [['', 'No es un sueldo'], ...(kinds.length ? kinds.map(c => [c.id, s.label(c.id)]) : [['yes', 'Es un sueldo']])];
+      const like = kinds.some(c => c.id === x.categoryId) ? x.categoryId : all[1][0], more = t => { const n = alike(s.model, t).length; return n > 0 && (n === 1 ? ' Hay 1 más con ese nombre y recibirá la misma categoría.' : ` Hay ${n} más con ese nombre y recibirán la misma categoría.`); };
+      return form(`El sueldo con el que empezó ${x.period.name.toLowerCase()}`, html`<p>${startsWith(x)} ${only ? 'Este ingreso ya guardado puede serlo.' : 'Elige cuál de estos ingresos ya guardados lo fue.'} Pasará a contar para ${month}. La fecha del banco y los saldos no cambian.</p><ul class="rows">${x.found.map(t => html`<li class="imp"><div class="check"><span class="what"><span>${t.description}</span><small class="dim">Entró el ${formatDate(t.bankDate)} en «${s.accounts.find(a => a.id === t.accountId)?.name}». ${t.categoryId ? `Ahora es ${s.label(t.categoryId)}.` : 'Sin categoría.'}${more(t)}</small></span></div>${money(t.amount)}<select name="pay-${t.id}" aria-label="Qué es ${t.description}">${options(all, only ? like : '')}</select></li>`)}</ul>${others(x)}<p class="effect" role="status" id="pick-effect"></p>`, 'Guardar', button(only ? 'No es este' : 'Ninguno de estos', x.write ? 'write-salary' : 'no-first-salary'));
     },
-    draft: s => ({ categoryId: firstSalary(s.model)?.categoryId ?? null }),
+    draft: s => ({ ids: s.firstPay?.found.map(t => t.id) ?? [] }),
+    save(s, f, { ids }) { const picked = pickedPays(f, ids); return { changes: chooseFirstSalary(s.model, picked), message: picked.size === 1 ? 'Sueldo elegido' : `${picked.size} sueldos elegidos`, pour: true }; }
+  },
+  /** No está entre lo guardado, porque entró antes de que empezara la cuenta: se saca del saldo inicial para que cuente como ingreso. */
+  'write-salary': {
+    open(s) {
+      const x = s.firstPay; if (!x) return firstDone(); const month = PERIOD(x.period), account = s.accounts.find(a => a.id === x.accountId);
+      return form(`El sueldo con el que empezó ${x.period.name.toLowerCase()}`, html`<p>${startsWith(x)} No está entre tus movimientos porque «${account?.name}» empieza en la app el ${formatDate(account?.openingDate)}: ese dinero va dentro de su saldo inicial.</p>${others(x)}${x.closed > 0 && html`<p class="note-line">En esos días hay ingresos en un mes cerrado. Si el sueldo es uno de ellos, reabre antes el mes en Informes.</p>`}<p>Si escribes cuánto fue, contará como ingreso de ${month}. Los próximos llegan al importar, sin escribirlos.</p>${field('Descripción', 'description', html`maxlength="120" required value="${x.name}"`)}<div class="pair">${amountField('Importe (€)', 'amount', null)}${field('Día en que entró', 'date', html`type="date" required min="${x.from}" max="${addDays(x.period.from, 4)}" value="${x.date}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, x.accountId)), x.accountId)}<p class="effect" role="status" id="first-effect"></p>`, 'Guardar', button('No hace falta', 'no-first-salary'));
+    },
+    draft: s => ({ categoryId: s.firstPay?.categoryId ?? null }),
     save: (s, f, d) => ({ changes: addFirstSalary(s.model, { ...d, amount: cents(f, 'amount'), date: f.get('date'), accountId: f.get('accountId'), description: text(f, 'description') }), message: 'Sueldo anotado', pour: true })
   },
   period: {
@@ -298,7 +316,8 @@ export function salaryHints(s, name, now, draft) {
   if (name === 'rule') { const date = now.get('next'), to = date && salaries.dateFor({ type: 'income', categoryId: now.get('categoryId') || null, description: text(now, 'name') }, date); return { 'rule-hint': to && to !== date ? `Entra a final de mes, así que cuenta para ${PERIOD(periodOf(s.model.calendar, to))}. Igual con los siguientes.` : '' }; }
   if (name === 'salaries') { const days = Number(now.get('days')); return { 'salary-hint': !now.has('on') ? 'Ahora cada sueldo contará para el mes en que entra.' : days >= 1 && days <= 20 ? `En ${p.name.toLowerCase()}, los que entren desde el ${formatDate(addDays(p.to, 1 - days))}. Si uno llega ya en el mes nuevo, cuenta para ese mismo mes.` : '' }; }
   if (name === 'salary-moves' && draft.ids?.length) return { 'salary-effect': passes(s, settleStrays(s.model, draft.ids, new Set(now.getAll('salary')))) };
-  if (name === 'first-salary' && now.has('amount')) {
+  if (name === 'first-salary' && draft.ids?.length) { const picked = pickedPays(now, draft.ids); return { 'pick-effect': picked.size ? passes(s, chooseFirstSalary(s.model, picked)) : 'Ninguno elegido.' }; }
+  if (name === 'write-salary' && now.has('amount')) {
     const amount = parseMoney(text(now, 'amount')); if (!(amount > 0) || !now.get('date')) return { 'first-effect': 'Los saldos de hoy no cambian: el importe se resta del saldo inicial.' };
     try { return { 'first-effect': `${passes(s, addFirstSalary(s.model, { ...draft, amount, date: now.get('date'), accountId: now.get('accountId'), description: 'Sueldo' }))} El saldo de hoy de la cuenta no cambia.` }; } catch (e) { return { 'first-effect': e.message }; }
   }
