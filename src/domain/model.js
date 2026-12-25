@@ -5,10 +5,11 @@ import { addMonths } from './dates.js';
 import { fromClosure } from './closing.js';
 import { salaryRule } from './salaries.js';
 import { sharing } from './shares.js';
+import { readCategory } from './icons.js';
 
 export function readData(provider) {
   const list = t => provider.list(t);
-  return { accounts: list('Accounts'), transactions: list('Transactions'), categories: list('Categories'), reserves: list('Reserves'), reserveMovements: list('ReserveMovements'), incomeRules: list('IncomeRules'), recurringExpenses: list('RecurringExpenses'), budgets: list('Budgets'), stored: list('FinancialPeriods'), closures: list('PeriodClosures'), categoryRules: list('CategoryRules'), importProfiles: list('ImportProfiles'), importBatches: list('ImportBatches'), config: provider.getConfig(), configRows: list('Config'), balanceChecks: list('BalanceChecks'),
+  return { accounts: list('Accounts'), transactions: list('Transactions'), categories: list('Categories').map(readCategory), reserves: list('Reserves'), reserveMovements: list('ReserveMovements'), incomeRules: list('IncomeRules'), recurringExpenses: list('RecurringExpenses'), budgets: list('Budgets'), stored: list('FinancialPeriods'), closures: list('PeriodClosures'), categoryRules: list('CategoryRules'), importProfiles: list('ImportProfiles'), importBatches: list('ImportBatches'), config: provider.getConfig(), configRows: list('Config'), balanceChecks: list('BalanceChecks'),
     // Un previsto borrado sin llegar a pagarse significa «esta vez no».
     skipped: provider.discarded('Transactions').filter(t => t.status === 'planned') };
 }

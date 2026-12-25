@@ -23,7 +23,7 @@ function rules(s, kind, list) {
 /** Gasto por categorías, de más a menos. Cada una se toca para ver sus movimientos. kind: qué cifra se abre. */
 function spendList(s, groups, kind) {
   const max = Math.max(1, ...groups.map(x => x.amount));
-  return html`<ul class="spend flow">${groups.map(x => html`<li><button type="button" data-do="spend-moves" data-kind="${kind}" data-id="${x.id ?? ''}" aria-haspopup="dialog"><span class="l"><span>${s.category(x.id)?.name ?? 'Sin categoría'}</span><span class="go">${money(x.amount)}${icon('right')}</span></span><span class="bar"><i style="width:${Math.max(0, x.amount) / max * 100}%;background:var(--bar)"></i></span></button>${x.subs.length > 0 && html`<ul class="subs">${x.subs.map(y => html`<li><span>${y.categoryId === x.id ? 'Sin subcategoría' : s.category(y.categoryId)?.name}</span>${money(y.amount)}</li>`)}</ul>`}</li>`)}</ul>`;
+  return html`<ul class="spend flow">${groups.map(x => html`<li><button type="button" data-do="spend-moves" data-kind="${kind}" data-id="${x.id ?? ''}" aria-haspopup="dialog"><span class="l"><span>${s.named(x.id) ?? 'Sin categoría'}</span><span class="go">${money(x.amount)}${icon('right')}</span></span><span class="bar"><i style="width:${Math.max(0, x.amount) / max * 100}%;background:var(--bar)"></i></span></button>${x.subs.length > 0 && html`<ul class="subs">${x.subs.map(y => html`<li><span>${y.categoryId === x.id ? 'Sin subcategoría' : s.named(y.categoryId)}</span>${money(y.amount)}</li>`)}</ul>`}</li>`)}</ul>`;
 }
 export const PLAN_VIEWS = {
   planificacion: s => {

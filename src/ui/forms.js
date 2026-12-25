@@ -29,10 +29,13 @@ import { canSpend, moveExpenses } from '../usecases/misplaced.js';
 import { notedDone } from '../usecases/noted.js';
 import { markOnline } from '../usecases/online.js';
 import { modelAfter } from '../usecases/starting.js';
+import { ICONS, iconsFor, proposeIcons, setIcons } from '../usecases/icons.js';
+import { splitIcon, withIcon } from '../domain/icons.js';
+import { plain } from '../import/values.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
 export const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
-const named = list => [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')).map(x => [x.id, x.name]);
+const named = list => [...list].sort((a, b) => a.name.localeCompare(b.name, 'es')).map(x => [x.id, withIcon(x.icon, x.name)]);
 /** Las cuentas ya vienen en el orden que ha elegido la familia. */
 const listed = list => list.map(a => [a.id, a.name]);
 export const field = (label, name, attrs) => html`<label>${label}<input name="${name}" ${attrs}></label>`;
@@ -54,6 +57,12 @@ export const periodChoices = (s, date, also = '') => { const { model } = s, own 
 export function ownPeriod(s, now) { const date = now.get('date'), type = now.get('type'); if (!date || !type) return ''; const counts = s.model.salaries.dateFor({ type, categoryId: now.get('categoryId') || null, description: text(now, 'description') }, date); return counts === date ? '' : counts; }
 /** Lo que se dice bajo la categoría cuando el mes no es el de la fecha. */
 export const periodHint = (s, now) => { const auto = ownPeriod(s, now), chosen = now.get('period'), at = chosen || now.get('date'); return (auto || chosen) && `${auto && chosen === auto ? 'Es un sueldo de final de mes: cuenta' : 'Contará'} para ${PERIOD(periodOf(s.model.calendar, at))}.`; };
+const tile = l => html`<span class="tile" style="--t:${l.color}">${icon(l.icon)}</span>`, NEAR = 11;
+/** Iconos para una categoría: su dibujo, los que van con el nombre y, si se abre, todos. El que esté escrito en el nombre es el elegido. */
+export function iconChoices(typed, chosen) {
+  const { icon: own, name } = splitIcon(typed), on = own || chosen, near = [...new Set([on, ...iconsFor(name), ...ICONS])].filter(Boolean).slice(0, NEAR), one = e => html`<label class="btn"><input type="radio" name="icon" value="${e}" ${e === on ? 'checked' : ''}>${icon(e)}</label>`;
+  return html`<div class="icons"><label class="btn"><input type="radio" name="icon" value="" aria-label="Dibujo de la app" ${on ? '' : 'checked'}>${icon(look(name).icon)}</label>${near.map(one)}</div><details><summary>Ver más iconos</summary><div class="icons">${ICONS.filter(e => !near.includes(e)).map(one)}</div></details>`;
+}
 const roots = (s, kind) => s.tree.list(kind).filter(c => s.tree.isRoot(c));
 /** Cambia las opciones de un desplegable y conserva la elegida si sigue estando. */
 export const fill = (select, list) => { const old = select.value; render(select, options(list, list.some(([k]) => k === old) ? old : list[0][0])); };
@@ -250,10 +259,22 @@ export const FORMS = {
       const full = c && s.tree.subs(c.id).length > 0, inside = kind => roots(s, kind).filter(x => x.id !== c?.id), group = (label, list, value) => list.length > 0 && html`<optgroup label="${label}">${options(list, value)}</optgroup>`, value = parentId || (c?.kind ?? 'expense');
       return form(c ? `Editar ${s.tree.parent(c.id) ? 'subcategoría' : 'categoría'}` : parentId ? `Añadir subcategoría de ${s.category(parentId).name}` : 'Añadir categoría', html`${field('Nombre', 'name', html`maxlength="80" required value="${c?.name ?? ''}"`)}
         ${full ? html`<p class="dim">Tiene subcategorías, así que es una categoría principal.</p>` : html`<label>Dónde va<select name="place">${group('Categoría principal', [['expense', 'De gastos'], ['income', 'De ingresos']].filter(([k]) => !c || k === c.kind), value)}${['expense', 'income'].filter(k => !c || k === c.kind).map(k => group(k === 'expense' ? 'Dentro de una de gastos' : 'Dentro de una de ingresos', named(inside(k)), value))}</select></label>`}
+        <fieldset class="picks"><legend>Icono</legend><div id="icons">${iconChoices(c?.name ?? '', c?.icon ?? '')}</div><p class="dim">Vale cualquier otro emoticono: escríbelo en el nombre.</p></fieldset>
         ${c && html`<p class="dim">Sus movimientos se conservan. En los meses cerrados no cambia ningún importe.</p>`}`, 'Guardar', c && button('Borrar', 'delete-category', { id: c.id }, 'btn neg'));
     },
     draft: (s, { category: c }) => c ? { ...c } : { id: newId() },
-    save(s, f, d) { const place = f.get('place') ?? d.kind, main = ['expense', 'income'].includes(place); return { changes: saveCategory(s.model, { ...d, name: text(f, 'name'), kind: main ? place : s.category(place)?.kind, parentId: main ? null : place }), message: main ? 'Categoría guardada' : 'Subcategoría guardada' }; }
+    save(s, f, d) { const place = f.get('place') ?? d.kind, main = ['expense', 'income'].includes(place); return { changes: saveCategory(s.model, { ...d, name: text(f, 'name'), icon: f.get('icon'), kind: main ? place : s.category(place)?.kind, parentId: main ? null : place }), message: main ? 'Categoría guardada' : 'Subcategoría guardada' }; }
+  },
+  /** Un icono para cada categoría que aún no lo tiene. */
+  icons: {
+    open(s) {
+      const list = proposeIcons(s.model), roots = new Set(s.model.data.categories.filter(c => s.tree.isRoot(c)).map(c => c.id)), rest = s.model.data.categories.filter(c => !c.icon).length - list.length;
+      return form('Iconos para las categorías', html`<p>La app propone uno por el nombre. Quita la marca a los que no quieras. Después puedes cambiar cualquiera al editar la categoría.</p>${button('Marcar o quitar todas', 'pick-all', {}, 'link')}
+        <ul class="rows">${list.map(({ category: c, icon: e }) => html`<li class="${roots.has(c.id) ? '' : 'sub'}"><label class="check"><input type="checkbox" name="icon" value="${c.id} ${e}" checked>${tile({ icon: e, color: s.look(c.id).color })}<span>${c.name}</span></label></li>`)}</ul>
+        ${rest > 0 && html`<p class="dim">${rest === 1 ? 'Otra categoría se queda' : `Otras ${rest} se quedan`} con su dibujo porque su nombre no dice cuál le va. Puedes ponérselo tú al editarla.</p>`}`, 'Poner los marcados');
+    },
+    draft: () => ({}),
+    save(s, f) { const changes = setIcons(s.model, f.getAll('icon').map(x => { const [id, icon] = x.split(' '); return { id, icon }; })); return { changes, message: changes.length === 1 ? '1 icono puesto' : `${changes.length} iconos puestos` }; }
   },
   'usual-subs': {
     open: s => form('Subcategorías habituales', html`<p class="dim">Toca las que os sirvan. Luego puedes cambiarles el nombre, borrarlas o añadir otras.</p>${usualSubs(s.model).map(({ root, names }) => html`<fieldset class="picks"><legend>${root.name}</legend><div class="cats">${names.map(n => html`<label class="btn"><input type="checkbox" name="sub" value="${root.id}|${n}">${n}</label>`)}</div></fieldset>`)}`, 'Añadir las marcadas', button('Marcar todas', 'pick-all')),
@@ -270,7 +291,7 @@ export const FORMS = {
     open(s, { blocks }) {
       const WHAT = [['limit', 'Límite al mes'], ['reserve', 'Reserva: apartar cada mes'], ['none', 'Solo la categoría'], ['skip', 'No añadir']], PLAIN = WHAT.slice(2), listed = x => x.asked !== undefined && html`<small class="dim" data-asked="${moneyInput(x.asked)}">En la lista: ${formatMoney(x.asked)}</small>`;
       const amount = (name, x, label) => html`<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-label="${label}" value="${x.amount === null ? '' : moneyInput(x.amount)}">`, differs = blocks.some(b => [b, ...b.lines].some(x => x.asked !== undefined)), incomes = blocks.some(b => b.kind === 'income');
-      const place = (b, i) => { const all = roots(s, b.kind); return html`<label>En la app<select name="place-${i}">${options([['new', 'Categoría nueva'], ...all.filter(c => c.name !== b.name && c.id === b.id).map(c => [`rename:${c.id}`, `Cambia el nombre de «${c.name}»`]), ...all.map(c => [`use:${c.id}`, c.name === b.name ? 'La que ya tenéis' : `Dentro de «${c.name}»`]), ['skip', 'No añadir']], b.id ? `${b.mode}:${b.id}` : b.mode)}</select></label>`; };
+      const place = (b, i) => { const all = roots(s, b.kind); return html`<label>En la app<select name="place-${i}">${options([['new', 'Categoría nueva'], ...all.filter(c => c.name !== b.name && c.id === b.id).map(c => [`rename:${c.id}`, `Cambia el nombre de «${c.name}»`]), ...all.map(c => [`use:${c.id}`, plain(c.name) === plain(b.name) ? 'La que ya tenéis' : `Dentro de «${c.name}»`]), ['skip', 'No añadir']], b.id ? `${b.mode}:${b.id}` : b.mode)}</select></label>`; };
       const line = (b, i) => (l, k) => html`<li class="${b.kind === 'income' ? 'bare' : ''}"><span>${l.name}${listed(l)}</span>${b.kind !== 'income' && amount(`amount-${i}-${k}`, l, `Importe de ${l.name}`)}<select name="what-${i}-${k}" aria-label="Qué es ${l.name}">${options(b.kind === 'income' ? PLAIN : WHAT, l.what)}</select></li>`;
       return form('Revisa la lista', html`<p>Toca una categoría para ver y corregir lo que lleva dentro. No se guarda nada hasta que pulses «Guardar».</p>${differs && html`<div class="why"><p>Algunos importes ya estaban en la app con otro valor. Se dejan como están.</p>${button('Usar los de la lista', 'use-list')}</div>`}
         ${blocks.map((b, i) => html`<details class="plan" ${blocks.length < 4 || [b, ...b.lines].some(x => x.asked !== undefined || ['reserve', 'skip'].includes(x.what)) ? 'open' : ''}><summary><span><b>${b.name}</b><small class="dim" data-place="${i}"></small></span>${b.kind !== 'income' && html`<span class="num" data-block="${i}"></span>`}</summary>${place(b, i)}${b.lines.length > 0 && html`<ul>${b.lines.map(line(b, i))}</ul>`}

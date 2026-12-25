@@ -42,7 +42,7 @@ Claves: `schemaVersion`, `currency`, `timeZone`, `locale`, `periodType`, `cycleS
 
 ### Categories
 
-- `name`\*: texto
+- `name`\*: texto. Si empieza por un emoticono («🍕 Restaurantes»), ese es su icono: la app los separa al leer y los junta al guardar (`src/domain/icons.js`). Al comparar nombres, los emoticonos no cuentan.
 - `kind`\*: `income`, `expense`
 - `group`: texto
 - `parentId`: → Categories

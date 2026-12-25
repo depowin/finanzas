@@ -16,6 +16,7 @@ import { endRule, saveBudget } from './usecases/planning.js';
 import { noFirstSalary } from './usecases/first-salary.js';
 import { deleteCategory, joinCategories, removal, sameName, saveCategory } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
+import { splitIcon } from './domain/icons.js';
 import { button } from './ui/common.js';
 import { icon } from './ui/drawings.js';
 import { isDark, setMode } from './ui/theme.js';
@@ -23,7 +24,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { accountsFor, FORMS, fill, hints, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
+import { accountsFor, FORMS, fill, hints, iconChoices, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
 import { addPiece, fitPieces, pieceCategory, removePiece, setPiece } from './ui/split.js';
 import { findGroup, freshSorting, groupOptions, pickedGroups } from './ui/sorting.js';
@@ -199,7 +200,7 @@ const ACTIONS = {
   'contribute-all': () => change(() => contributeAll(s.model), 'Dinero apartado'),
   'undo-reserve': b => change(() => undoReserveMovement(s.model, b.dataset.id), 'Apunte deshecho'),
   'use-savings': () => openForm('use-savings', {}),
-  category: b => openForm('category', { category: state.data.get('Categories', b.dataset.id) }), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
+  category: b => openForm('category', { category: s.category(b.dataset.id) }), icons: () => openForm('icons', {}), 'new-sub': b => openForm('category', { parentId: b.dataset.id }),
   'delete-category': b => { const { name } = s.category(b.dataset.id), { count, parent } = removal(s.model, b.dataset.id), moved = parent && count ? ` ${count === 1 ? 'Su movimiento pasará' : `Sus ${count} movimientos pasarán`} a «${parent.name}».` : ''; return confirm(`¿Borrar «${name}»?${moved}`) && change(() => deleteCategory(s.model, b.dataset.id), parent ? 'Subcategoría borrada' : 'Categoría borrada'); },
   'join-category': b => { const from = form.data.category, to = b.dataset.id; return confirm(`¿Unir «${s.label(from.id)}» con «${s.label(to)}»? Sus movimientos, límites y subcategorías pasarán a «${s.label(to)}».`) && change(() => joinCategories(s.model, from.id, to), 'Categorías unidas'); },
   'choose-category': async () => { const f = $('#form'), mine = form, id = await pickFor(FORMS[form.name].pick(s, new FormData(f), form.data), f.elements.categoryId.value); if (id === undefined || form !== mine) return; form.chosen = true; setCategory(s, f, id); settled(); fit(); },
@@ -210,7 +211,7 @@ const ACTIONS = {
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
   'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(s.model, pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong], [name=month])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong], [name=month], [name=icon][type=checkbox])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm(s.firstPay?.found.length ? 'first-salary' : 'write-salary', {}), 'write-salary': () => openForm('write-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
@@ -467,7 +468,7 @@ document.addEventListener('click', async e => {
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (form?.name === 'movement' && /^(part-)?amount/.test(e.target.name) && e.target.form?.id === 'form') { settled(); fitPieces(e.target.form, new FormData(e.target.form).get('type')); } if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (form?.name === 'movement' && /^(part-)?amount/.test(e.target.name) && e.target.form?.id === 'form') { settled(); fitPieces(e.target.form, new FormData(e.target.form).get('type')); } if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); if (form?.name === 'category' && e.target.name === 'name') render($('#icons'), iconChoices(e.target.value, new FormData(e.target.form).get('icon'))); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
 document.addEventListener('toggle', e => { const paper = memory.arch?.items[e.target.dataset?.paper]; if (paper && e.target.isConnected) paper.open = e.target.open; const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {
@@ -500,6 +501,8 @@ document.addEventListener('change', e => {
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
   const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
   if (t.name === 'net') form.net = true;
+  // El último icono elegido manda sobre el que estuviera escrito en el nombre.
+  if (form.name === 'category' && t.name === 'icon') { const box = f.elements.name; box.value = splitIcon(box.value).name; }
   if (form.name === 'movement' && t.name === 'period') form.fixed = t.value !== ownPeriod(s, new FormData(f));
   if (form.name === 'movement' && t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
   fit();

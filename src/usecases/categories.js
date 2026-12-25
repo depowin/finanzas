@@ -2,6 +2,7 @@
 import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
 import { categoryTree } from '../domain/categories.js';
+import { splitIcon, storedCategory, withIcon } from '../domain/icons.js';
 import { periodOf } from '../domain/periods.js';
 import { payeeKey } from '../import/classify.js';
 import { plain } from '../import/values.js';
@@ -10,7 +11,7 @@ import { movePartsTo } from './split.js';
 import { sellsAll } from '../import/shops.js';
 import { followJoin, dueUsing } from './dues.js';
 
-const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
+const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record: table === 'Categories' ? storedCategory(record) : record });
 
 const count = (n, one, many) => n ? [`${n} ${n === 1 ? one : many}`] : [];
 /** La que ya tiene ese nombre en ese sitio: principal del mismo tipo o subcategoría de la misma categoría. */
@@ -20,12 +21,14 @@ function whereIs(model, c) {
   const tree = categoryTree(model.data.categories), parent = model.data.categories.find(x => x.id === tree.parent(c.id)), has = [...count(tree.subs(c.id).length, 'subcategoría', 'subcategorías'), ...count(model.data.transactions.filter(t => t.categoryId === c.id).length, 'movimiento', 'movimientos')];
   return `${parent ? `dentro de «${parent.name}»` : c.kind === 'income' ? 'en Ingresos' : 'en Gastos'}${has.length ? `, con ${has.join(' y ')}` : ''}`;
 }
-/** record: { id, version?, name, kind, parentId }. fresh: categoría principal que se crea en la misma operación. */
-export function saveCategory(model, record, fresh = null) {
+/** record: { id, version?, name, icon?, kind, parentId }. Un emoticono escrito en el nombre pasa a ser su icono. fresh: categoría principal que se crea en la misma operación. */
+export function saveCategory(model, { icon: old = '', ...given }, fresh = null) {
+  const typed = splitIcon(given.name), icon = typed.icon || old, record = { ...given, name: typed.name, icon };
   const { categories } = model.data, tree = categoryTree(categories), parentId = record.parentId || null, parent = parentId && (fresh?.id === parentId ? fresh : categories.find(c => c.id === parentId)), same = sameName(model, { ...record, parentId });
   if (!record.name) throw new AppError(parentId ? 'Escribe el nombre de la subcategoría.' : 'Escribe el nombre de la categoría.', { at: 'name' });
   if (parentId && (!parent || parentId === record.id || parent.kind !== record.kind || tree.parent(parentId))) throw new AppError('Elige una categoría principal.', { at: 'place' });
   if (parentId && tree.subs(record.id).length) throw new AppError(`«${record.name}» tiene subcategorías, así que no puede ir dentro de otra.`, { at: 'place' });
+  if (withIcon(icon, record.name).length > 80) throw new AppError('El nombre es demasiado largo para llevar icono. Acórtalo un poco.', { at: 'name' });
   if (same) throw new AppError(`Ya existe «${same.name}» ${whereIs(model, same)}.`, { at: 'name', clash: same.id });
   return [change('Categories', { ...record, parentId })];
 }

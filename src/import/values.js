@@ -1,9 +1,10 @@
 // Textos, importes y fechas tal como los escriben los bancos. Los importes salen en céntimos y las fechas como AAAA-MM-DD.
 import { isDate } from '../domain/dates.js';
+import { withoutIcons } from '../domain/icons.js';
 
 export const tidy = t => String(t ?? '').replace(/\s+/g, ' ').trim();
-/** Sin tildes, mayúsculas ni espacios de más: para comparar, nunca para mostrar. */
-export const plain = t => tidy(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').toLowerCase();
+/** Sin tildes, mayúsculas, emoticonos ni espacios de más: para comparar, nunca para mostrar. */
+export const plain = t => tidy(withoutIcons(String(t ?? ''))).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').toLowerCase();
 
 /** Importe en millonésimas, para sumar sin perder decimales antes de redondear. null si no es un importe. */
 export function micros(cell, decimal = ',') {

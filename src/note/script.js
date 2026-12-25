@@ -1,5 +1,5 @@
 // Prepara el código del buzón que se pega en Google Apps Script: pone la clave y, si se quiere el bot, añade el lector de frases de la app.
-const FILES = ['src/domain/dates.js', 'src/import/values.js', 'src/import/said.js', 'src/import/spoken.js', 'src/note/understand.js'], name = path => `_${path.split('/').at(-1).replace('.js', '')}`;
+const FILES = ['src/domain/dates.js', 'src/domain/icons.js', 'src/import/values.js', 'src/import/said.js', 'src/import/spoken.js', 'src/note/understand.js'], name = path => `_${path.split('/').at(-1).replace('.js', '')}`;
 /** Apps Script no admite módulos: cada archivo pasa a ser una función que devuelve lo que exportaba. */
 function wrap(path, source) {
   const out = [...source.matchAll(/^export (?:const|function) (\w+)/gm)].map(m => m[1]);
