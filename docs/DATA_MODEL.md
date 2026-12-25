@@ -100,6 +100,8 @@ Claves: `schemaVersion`, `currency`, `timeZone`, `locale`, `periodType`, `cycleS
 - `format`\*: `csv`, `pdf`, `xlsx`
 - `settings`: JSON
 
+Sin cuenta y con `sign: "reunido"`, guarda la correspondencia de los archivos con varias cuentas: `accounts` (su cuenta → la de la app, o `no`) y `pairs` (su categoría → `c:<categoría>`, `t:<cuenta>` o vacío).
+
 ### ImportBatches
 
 - `profileId`: → ImportProfiles

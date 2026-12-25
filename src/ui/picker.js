@@ -16,7 +16,7 @@ export function candidates(s, row, kind) {
 /**
  * Abre el selector y devuelve lo elegido, o undefined si se cierra sin elegir.
  * now(): datos de pantalla vigentes. kind: 'expense', 'income' o null para las dos. value: lo elegido ahora. title y note: de qué movimiento se trata. row: para sugerir.
- * wrap: cómo se escribe una categoría en el valor devuelto. extras: otras opciones, [{ title, items: [{ value, label, note, look }] }]. without: las que no se ofrecen.
+ * wrap: cómo se escribe una categoría en el valor devuelto. extras: otras opciones, [{ title, first, items: [{ value, label, note, look }] }]; first: es lo más probable y va arriba, abierto. without: las que no se ofrecen.
  * whole: cómo se llama elegir la categoría entera. none: texto para dejarlo sin categoría. create({ name, kind, parentId }): la crea y devuelve su id.
  */
 export function pickCategory(now, { kind = 'expense', value = '', title = 'Elige una categoría', note = '', row = null, wrap = id => id, extras = [], without = new Set(), whole = () => 'Sin concretar la subcategoría', none = 'Dejar sin categoría', create }) {
@@ -39,12 +39,13 @@ export function pickCategory(now, { kind = 'expense', value = '', title = 'Elige
       return html`${found.length ? html`<ul class="cards flat">${found}</ul>` : html`<p class="empty">Ninguna se llama así.</p>`}${create && html`<ul class="cards">${kinds.map(k => maker(`${k}:`, kinds.length > 1 ? `Nueva categoría de ${k === 'expense' ? 'gastos' : 'ingresos'}` : 'Nueva categoría'))}</ul>`}`;
     }
     const { ids, sure } = candidates(s, row, kind), offered = ids.filter(id => !without.has(id));
-    return html`${offered.length > 0 && html`<h3>${sure ? 'Sugerencias' : 'Las que más usáis'}</h3><ul class="cards flat">${offered.map(id => one(s, id))}</ul>`}
+    const more = first => { const some = extras.filter(x => x.items.length && Boolean(x.first) === first); return some.length > 0 && html`${!first && html`<h3>Otras opciones</h3>`}<ul class="cards">${some.map(x => card(x.title, html`${tile(x.look ?? PLAIN)}<span>${x.title}</span>`, x.items.map(i => option(i.value, i.label, i.look ?? PLAIN, i.note))))}</ul>`; };
+    return html`${more(true)}${offered.length > 0 && html`<h3>${sure ? 'Sugerencias' : 'Las que más usáis'}</h3><ul class="cards flat">${offered.map(id => one(s, id))}</ul>`}
       ${kinds.map(k => html`<h3>${kinds.length > 1 ? k === 'expense' ? 'Gastos' : 'Ingresos' : 'Todas las categorías'}</h3>${group(s, k)}`)}
-      ${extras.some(x => x.items.length) && html`<h3>Otras opciones</h3><ul class="cards">${extras.filter(x => x.items.length).map(x => card(x.title, html`${tile(x.look ?? PLAIN)}<span>${x.title}</span>`, x.items.map(i => option(i.value, i.label, i.look ?? PLAIN, i.note))))}</ul>`}
+      ${more(false)}
       ${none && html`<ul class="cards">${option('', none, PLAIN)}</ul>`}`;
   }
-  const paint = () => render($('#pick-list'), list()), s = now(), at = [...s.model.data.categories].find(c => value && wrap(c.id) === value); if (at) opened.add(s.tree.root(at.id)); for (const x of extras) if (value && x.items.some(i => i.value === value)) opened.add(x.title);
+  const paint = () => render($('#pick-list'), list()), s = now(), at = [...s.model.data.categories].find(c => value && wrap(c.id) === value); if (at) opened.add(s.tree.root(at.id)); for (const x of extras) if (x.first || (value && x.items.some(i => i.value === value))) opened.add(x.title);
   render(d, html`<h2 id="pick-t" tabindex="-1" autofocus>${title}</h2>${note && html`<p class="dim">${note}</p>`}<div class="pickbar"><input type="search" id="pick-q" placeholder="Buscar categoría" aria-label="Buscar categoría" autocomplete="off" enterkeyhint="search"><button type="button" class="link" data-shut="1">Cancelar</button></div><div id="pick-list"></div>`); paint(); d.showModal(); d.scrollTop = 0;
   const show = key => { adding = key; paint(); const box = $('#fresh'); if (box) { if (key.endsWith(':')) box.value = query.trim(); box.focus(); box.scrollIntoView({ block: 'center' }); } };
   async function make(key) {

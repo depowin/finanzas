@@ -32,7 +32,9 @@ import { settle } from './ui/swipe.js';
 import { shift } from './ui/reorder.js';
 import { onPull } from './ui/pull.js';
 import { choose, chooseAccount, chooseInvestment, columnsFrom, notMoved, profileOf, rowOptions, savedFormats, startImport } from './ui/import.js';
+import { known, openAccount, pairOptions, pickPair, startReview, toPairs } from './ui/gathered.js';
 import { readFile, useColumns } from './import/read.js';
+import { rememberGathered } from './usecases/gathered.js';
 import { importChanges, undoImport } from './usecases/importing.js';
 import { guess } from './import/classify.js';
 import { scanReceipt } from './ui/scan.js';
@@ -169,6 +171,10 @@ const ACTIONS = {
   'import-more': b => { const { show } = memory.imp; show[b.dataset.id] = (show[b.dataset.id] ?? 60) + 60; review(); },
   'import-apart': b => { const n = +b.dataset.id, { choices } = memory.imp; const was = choices.get(n); choices.set(n, { ...was, apart: true, on: true, ...(was?.what?.startsWith('e:') ? { what: undefined } : {}) }); memory.imp.unsorted.add(n); review(); say('Se añadirá como un movimiento nuevo'); },
   'import-save': () => busy(saveImport),
+  // Archivo con varias cuentas: primero qué es cada una, después las categorías y luego la revisión, cuenta a cuenta.
+  'set-accounts': () => { const { imp } = memory; if (known(s, imp)) { startReview(s, imp); openAccount(s, imp); } else toPairs(s, imp); draw(true); }, 'set-pairs': () => { startReview(s, memory.imp); openAccount(s, memory.imp); draw(true); },
+  'set-back': () => { const { imp } = memory; if (imp.step === 'review') toPairs(s, imp); else imp.step = 'accounts'; draw(true); }, 'set-next': () => nextAccount(),
+  'pick-pair': async b => { const key = b.dataset.id, { imp } = memory, what = await pickFor(pairOptions(s, key)); if (what === undefined || memory.imp !== imp) return; pickPair(imp, key, what); const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); $(`[data-do=pick-pair][data-id="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); },
   'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
   'more-months': () => { memory.months += 6; keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
@@ -285,16 +291,23 @@ function review(focus) { memory.imp.sent = null; const y = scrollY; render($('#m
 async function openFile(file) {
   const show = (busyFile, fileError = '') => { Object.assign(memory, { busyFile, fileError }); if (view === 'importar') keepScroll(); };
   show('Leyendo el archivo…');
-  try { const read = await readFile(file, savedFormats(s.model)); Object.assign(memory, { busyFile: '', fileError: '', imp: startImport(s, file, read) }); if (view === 'importar') draw(true); } catch (e) { show('', explain(e)); }
+  try { const read = await readFile(file, savedFormats(s.model), s.model.today); Object.assign(memory, { busyFile: '', fileError: '', imp: startImport(s, file, read) }); if (view === 'importar') draw(true); } catch (e) { show('', explain(e)); }
+}
+const said = ({ count, filled }) => [count === 1 ? '1 movimiento guardado' : count > 1 && `${count} movimientos guardados`, filled === 1 ? '1 categoría puesta' : filled > 1 && `${filled} categorías puestas`].filter(Boolean).join(' y ');
+/** Pasa a la siguiente cuenta del archivo o, si era la última, termina. */
+function nextAccount() {
+  const { imp } = memory; imp.from = imp.start.date || imp.from; if (imp.at < imp.queue.length - 1) { imp.at++; openAccount(s, imp); return draw(true); }
+  memory.imp = null; if (imp.saved) location.hash = 'movimientos'; else draw(true);
 }
 /** Guarda lo revisado. Antes relee el documento: otra persona puede haber importado lo mismo, o un intento anterior pudo llegar sin que se supiera. */
 async function saveImport() {
   const { imp } = memory, shown = imp.count; await withSession(() => state.data.load()); stale = false; prepare(); let sent = imp.sent;
   if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
-    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: imp.begin?.changes });
+    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format) : [])] });
   }
-  const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), sent.count === 1 ? '1 movimiento guardado' : `${sent.count} movimientos guardados`, true);
+  const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), said(sent), true);
+  if (imp.set) { imp.saved += sent.count + sent.filled; if (imp.at < imp.queue.length - 1) return nextAccount(); }
   Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0) setPagerIndex(i); location.hash = 'movimientos';
 }
 
@@ -315,6 +328,7 @@ document.addEventListener('change', e => {
   const t = e.target, f = t.form, { imp } = memory;
   if (t.id === 'import-file') { const file = t.files[0]; t.value = ''; return file && openFile(file); }
   if (t.dataset.scan) { const file = t.files[0]; t.value = ''; return file && scan(file); }
+  if (t.dataset.who) { imp.who.set(t.dataset.who, t.value); imp.pairs = null; const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); return $(`[data-who="${CSS.escape(t.dataset.who)}"]`)?.focus({ preventScroll: true }); }
   if (t.id === 'import-account') { imp.accountId = t.value; imp.choices = new Map(); imp.unsorted = null; imp.start = notMoved(); chooseInvestment(s, imp); return review('#import-account'); }
   if (t.id === 'import-invest') { imp.investmentId = t.value; imp.unsorted = null; imp.start.worth = null; return review('#import-invest'); }
   if (t.id === 'import-start' || t.id === 'import-day') {

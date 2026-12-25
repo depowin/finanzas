@@ -24,13 +24,13 @@ const posted = (changes, id, until) => changes.reduce((n, { table, record: r }) 
 /**
  * Saldos iniciales nuevos. made: movimientos que se guardarían. typed: lo que ha escrito la persona, { cash, worth } en céntimos o null.
  * - Si el extracto trae saldo y cuadra, manda el del banco. Si no, se parte del saldo que ya tenía la cuenta y se descuentan los movimientos.
- * - Un saldo inicial de 0 se toma como «sin rellenar»: la cuenta empieza en 0 y crece con los movimientos.
+ * - Un saldo inicial de 0 se toma como «sin rellenar»: la cuenta empieza en 0 y crece con los movimientos, salvo que el archivo diga cuánto tiene ahora.
  * - En la inversión, lo que no explican las compras y ventas es lo que ha subido o bajado, y se anota como ajuste el día en que empezaba.
  */
 export function beginAt(model, statement, made, { date, accountId, investmentId, typed = {} }) {
   const find = id => model.data.accounts.find(a => a.id === id), account = find(accountId), invest = find(investmentId), check = checkStatement(statement);
   const known = check.ok ? statement.opening + statement.rows.reduce((n, r) => n + (!r.skip && r.date < date ? r.amount : 0), 0) : null;
-  const cash = { account, exact: known !== null, opening: typed.cash ?? known ?? (account.openingBalance ? account.openingBalance - posted(made, accountId, account.openingDate) : 0) }, changes = saveAccount(model, { ...account, openingDate: date, openingBalance: cash.opening });
+  const cash = { account, exact: known !== null, opening: typed.cash ?? known ?? (account.openingBalance ? account.openingBalance - posted(made, accountId, account.openingDate) : statement.opening === null && statement.closing !== null ? statement.closing - statement.rows.reduce((n, r) => n + (!r.skip && r.date >= date && r.date <= statement.to ? r.amount : 0), 0) : 0) }, changes = saveAccount(model, { ...account, openingDate: date, openingBalance: cash.opening });
   if (!invest || invest.openingDate <= date) return { cash, worth: null, changes };
   const had = invest.openingBalance, bought = posted(made, investmentId, invest.openingDate), opening = typed.worth ?? (had && cash.opening ? Math.max(0, had - bought) : 0), gain = had ? had - bought - opening : 0, day = invest.openingDate < model.today ? invest.openingDate : model.today;
   changes.push(...saveAccount(model, { ...invest, openingDate: date, openingBalance: opening }));

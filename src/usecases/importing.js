@@ -6,6 +6,7 @@ import { periodOf } from '../domain/periods.js';
 import { plain } from '../import/values.js';
 import { realPayee } from '../import/classify.js';
 import { budgetDateFor, reserveBalance } from './movements.js';
+import { follow } from './salaries.js';
 import { leftAlone } from './transfers.js';
 import { assertSpends } from './misplaced.js';
 
@@ -23,7 +24,7 @@ export function countsOn(model, { row, state, target, what, before }) {
 
 /** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. begin: cambios para que las cuentas empiecen antes. */
 export function importChanges(model, plan, { fileName = '', profile = null, begin = [] } = {}) {
-  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), left = new Map(), changes = [...begin];
+  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'fill', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), left = new Map(), changes = [...begin];
   if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
   const saved = profile && { id: newId(), ...profile, settings: JSON.stringify(profile.settings) };
   if (saved && !(saved.version && model.data.importProfiles?.some(p => p.id === saved.id && p.settings === saved.settings && p.accountId === saved.accountId))) changes.push(change('ImportProfiles', saved));
@@ -31,7 +32,8 @@ export function importChanges(model, plan, { fileName = '', profile = null, begi
   for (const r of rows) {
     const { row, state, target: t, what, before } = r, budgetDate = countsOn(model, r), [mode, ref] = [what[0], what.slice(2) || null], name = realPayee(row), base = { bankDate: row.date, status: 'posted', amount: row.amount, importBatchId: batchId }, category = ['c', 'r'].includes(mode) ? ref : null;
     const fresh = { ...base, accountId: account.id, budgetDate, description: cut(name, 300) || 'Movimiento', merchant: cut(name, 120), notes: cut(row.text, 300) };
-    if (state === 'join') {
+    if (state === 'fill') changes.push(change('Transactions', follow(model, t, { ...t, categoryId: category })));
+    else if (state === 'join') {
       changes.push(change('Transactions', { ...t, ...base, budgetDate: t.status === 'posted' ? t.budgetDate : budgetDate, ...(t.type === 'transfer' ? {} : { categoryId: t.categoryId ?? category, merchant: t.merchant ?? cut(name, 120), notes: t.notes ?? cut(row.text, 300) }) }));
       const use = model.data.reserveMovements.find(m => m.kind === 'use' && m.transactionId === t.id); if (use && use.amount > Math.abs(row.amount)) changes.push(change('ReserveMovements', { ...use, amount: Math.abs(row.amount) }));
     } else if (state === 'expected') {
@@ -47,7 +49,7 @@ export function importChanges(model, plan, { fileName = '', profile = null, begi
   if (changes.some(c => c.table === 'Transactions' && c.record.type === 'expense' && c.record.accountId === account.id)) assertSpends(model, account.id);
   const result = balanceAfter(model, account, changes, statement.to);
   if (statement.closing !== null && result === statement.closing) changes.push(change('BalanceChecks', { accountId: account.id, date: statement.to, balance: statement.closing }));
-  return { changes, batchId, count: rows.length };
+  const filled = rows.filter(r => r.state === 'fill').length; return { changes, batchId, count: rows.length - filled, filled };
 }
 /** Saldo que tendría la cuenta en una fecha si se guardaran esos cambios. */
 export function balanceAfter(model, account, changes, date) {

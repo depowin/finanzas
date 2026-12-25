@@ -1,7 +1,7 @@
 // Comercios y conceptos habituales, y con qué nombres de categoría encajan. No decide nada: classify.js busca entre las categorías de la familia.
 // find: texto del movimiento, sin tildes. mcc: códigos de comercio. sub: nombre de la subcategoría, por orden de preferencia. label: «categoría subcategoría» juntas. main: categoría principal; con varias, también por orden.
 // near: si hay categoría principal, una subcategoría de otra no vale.
-const HOME = /vivienda|casa|hogar/, UTILITIES = [/suministro/, HOME], PHONE = [/telefono|internet|telecom/, /suministro/], CAR = /transporte|coche/, FUN = /ocio|entretenimiento/, FOOD = /super|comida|aliment|compra/, HEALTH = /salud|medic/, SCHOOL = /escuela|colegio|\bhij|\bnin[oa]s?\b|familia/, INSURANCE = /^seguros?/, AID = /ayuda|subsidio|prestacion/;
+export const HOME = /vivienda|casa|hogar/, UTILITIES = [/suministro/, HOME], PHONE = [/telefono|internet|telecom/, /suministro/], CAR = /transporte|coche/, FUN = /ocio|entretenimiento/, FOOD = /super|comida|aliment|compra/, HEALTH = /salud|medic/, SCHOOL = /escuela|colegio|\bhij|\bnin[oa]s?\b|familia/, INSURANCE = /^seguros?/, AID = /ayuda|subsidio|prestacion/;
 
 export const EXPENSES = [
   { find: /aldi talk|congstar|klarmobil|winsim|drillisch|lebara|lycamobile|blau mobilfunk|\botelo\b|fraenk|simyo|smartmobil|sim24|mobilfunk|\bmovil\b/, sub: [/movil|celular/, /telefono/], main: PHONE },

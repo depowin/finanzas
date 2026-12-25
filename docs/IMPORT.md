@@ -40,6 +40,22 @@ Cada cuenta empieza el día de su saldo inicial. Si el extracto trae movimientos
 - **Antes de guardar** se ve cómo quedan las dos cuentas y «Disponible hoy».
 - No se puede empezar dentro de un mes cerrado. «Deshacer» devuelve también las fechas y los saldos iniciales.
 
+## Un archivo con las cuentas de varios bancos
+
+Hay aplicaciones que reúnen varios bancos y exportan todo en una sola tabla, con la cuenta de cada movimiento y una categoría en alemán. Se reconoce por sus columnas (`src/import/gathered.js`) y se separa en un extracto por cuenta.
+
+1. **Qué cuenta es cada una.** Se propone por lo que se eligió antes, por el IBAN, por los movimientos que ya tiene o por el nombre. Dos cuentas del archivo pueden llamarse igual, así que se enseña el final de su número. Una cuenta se puede dejar fuera. Sin decidirlas todas no se sigue.
+2. **Qué categoría es cada una.** Se propone lo que se eligió antes; si no, lo que la familia ya puso en esos mismos movimientos; si no, la que encaja por el nombre (`src/import/translate.js`). También puede ser dinero hacia otra cuenta. Las que se dejan sin decidir se deciden en cada movimiento.
+3. **Revisar cuenta a cuenta,** como cualquier extracto. Se puede saltar una. El día elegido para traer el historial se propone en la siguiente.
+
+La correspondencia se guarda en un registro de `ImportProfiles` sin cuenta, con el formato `reunido`. Si el siguiente archivo no trae nada nuevo, se pasa directamente a revisar.
+
+- **Categorías.** La del archivo va detrás de las reglas de la familia y de lo que se eligió para ese nombre. Las que valen para todo («Otros gastos») solo se usan si no hay nada mejor.
+- **Movimientos que ya estaban.** No se repiten. Si no tienen categoría y su mes está abierto, se propone la del archivo. Una categoría puesta no se cambia nunca. Si hay varios iguales el mismo día y el texto no aclara cuál es cuál, no se toca ninguno.
+- **Dinero entre cuentas propias.** Si el archivo trae las dos mitades, se unen. Si solo dice que lo es, hay que elegir la otra cuenta: no se guarda como gasto ni como ingreso sin decirlo.
+- **Repartidos.** De un movimiento repartido en varias categorías cuenta el original, que es lo que pone el banco.
+- **Saldo.** El de cada fila no es el de ese momento, así que no sirve para comprobar los movimientos. Sí se usa el último, que es el que tenía la cuenta al hacer el archivo.
+
 ## Asignación automática de categoría
 
 Sirve igual al importar, al anotar a mano y para lo que ya está guardado. La hace `src/import/classify.js`, en el dispositivo, por este orden:

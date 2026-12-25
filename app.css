@@ -123,6 +123,9 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 @media(min-width:960px){.savebar{bottom:0;margin:28px -28px -28px;padding:16px 28px;border-radius:0 0 24px 24px}}
 .scan{display:flex;flex-wrap:wrap;gap:8px}.scan .btn{flex:1 1 0;flex-direction:column;gap:3px;min-height:60px;padding:8px 4px;font-size:14px;line-height:1.2}.scan [aria-pressed=true]{background:var(--coral);border-color:var(--coral);color:var(--dark)}.scan [aria-pressed=true] .ic{animation:hear 1.1s ease-in-out infinite alternate}@keyframes hear{to{transform:scale(1.25)}}@media(prefers-reduced-motion:reduce){.scan [aria-pressed=true] .ic{animation:none}}
 .scan p{flex:1 1 100%;background:var(--soft);border-radius:12px;padding:10px 14px;font-size:15px}.scan p:empty{display:none}.scan p small{display:block;margin-top:4px}
+/* Archivo con varias cuentas: qué es cada una de las suyas */
+.rows>.match{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 0 16px}.match p{overflow-wrap:anywhere}.match p:first-child{font-weight:600}.match p small{font-weight:400}.match .dim{font-size:15px;line-height:1.45}
+@media(min-width:720px){.rows>.match{grid-template-columns:minmax(0,1fr) 300px;align-items:center;gap:20px}}
 
 /* Cuentas e inversiones */
 a.acc{text-decoration:none;color:inherit;touch-action:manipulation}.acc b,.acc small{display:block}.acc b{font-weight:600;line-height:1.3;overflow-wrap:anywhere}.accs>li:not(.swipe)>.acc{height:100%}
