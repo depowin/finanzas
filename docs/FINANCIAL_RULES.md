@@ -52,7 +52,8 @@ Una cuenta que ya no se usa se pone aparte: se ve lo que contiene, pero no cuent
 - **Reservas.** Lo que una reserva pagó desde esa cuenta sigue descontado de la reserva.
 - **Lo que falta por cobrar o pagar en ella** (ingresos y gastos fijos, y previstos) pasa a la cuenta que elija la persona o deja de contar mientras esté desactivada. Hay que elegirlo: si un pago desapareciera sin decirlo, «Disponible hoy» subiría sin motivo. Lo ya pagado no se repite.
 - **Meses cerrados.** Conservan las cifras del cierre y no se avisa de que hayan cambiado. Los abiertos se calculan sin la cuenta.
-- **No se puede usar:** no se ofrece al anotar, dictar, importar ni pasar dinero, y los casos de uso rechazan altas, cambios y borrados en ella. Sus movimientos no salen en las listas de cada mes ni en lo que falta por revisar.
+- **Su historial** sí se puede importar, para conservar lo de cuentas antiguas (ver `IMPORT.md`). No cambia ninguna cifra, no añade meses a los resúmenes y se puede deshacer.
+- **No se puede usar** para nada más: no se ofrece al anotar, dictar ni pasar dinero, y los casos de uso rechazan altas, cambios y borrados en ella. Sus movimientos no salen en las listas de cada mes ni en lo que falta por revisar.
 - **Una excepción:** si un gasto de una cuenta activa era en realidad dinero que pasó a la desactivada, se pueden unir. Los saldos no cambian y deja de contar como gasto.
 - **Parte del sueldo** sí sigue leyendo lo cobrado y pagado en ella. Es un control de lo que tocaba y se pagó; si faltara, se daría por no cobrado y sus pagos pasarían a otros meses.
 - Antes de desactivarla, la app enseña cómo quedarán el dinero total, el ahorro y «Disponible hoy».

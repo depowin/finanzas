@@ -34,9 +34,9 @@ function accountsView(s) {
 }
 
 const row = (s, t) => movementRow(s, t, { id: s.shown(t), own: true });
-/** Todo lo de una cuenta, del mes actual hacia atrás. En las del banco, las compras de valores se resumen en una línea. */
+/** Todo lo de una cuenta, del mes actual hacia atrás. De una desactivada, solo los meses en los que hubo algo. En las del banco, las compras de valores se resumen en una línea. */
 function accountView(s) {
-  const a = s.accounts.find(x => x.id === s.accountId), invest = a.type === 'investment', off = isOff(a), back = invest && !off, months = accountHistory(s.model, [a.id]).reverse(), due = s.model.result(s.model.current).due.filter(t => t.accountId === a.id);
+  const a = s.accounts.find(x => x.id === s.accountId), invest = a.type === 'investment', off = isOff(a), back = invest && !off, months = accountHistory(s.model, [a.id]).filter(m => !off || m.list.length).reverse(), due = s.model.result(s.model.current).due.filter(t => t.accountId === a.id);
   const month = m => {
     const now = m.index === s.model.current, own = invest ? m.list : m.list.filter(t => !s.invested(t)), aside = invest ? [] : m.list.filter(t => s.invested(t)), sent = sum(aside, t => t.amount);
     return html`<section class="month"><div class="closing"><h2>${m.period.name} <small>${m.period.label}</small></h2><p><small>${now ? 'Saldo hoy' : 'Saldo al final'}</small>${money(m.closing)}</p></div>

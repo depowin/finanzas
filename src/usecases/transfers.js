@@ -16,14 +16,14 @@ const closed = (model, t) => Boolean(periodOf(model.periods, t.budgetDate)?.clos
 /** Marca de que dos movimientos no son el mismo dinero, para no volver a proponerlos. Va en la tabla Config. */
 const apartKey = (a, b) => `separados:${[a.id, b.id].sort().join(':')}`;
 
-/** Parejas de gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa: unirlas quita un gasto que no lo es. sure: además lo dice su texto. later: las que están en meses cerrados. */
+/** Parejas de gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa: unirlas quita un gasto que no lo es. sure: además lo dice su texto; si una de las cuentas está desactivada, hace falta. later: las que están en meses cerrados. */
 export function likelyPairs(model, people = []) {
   const { data } = model, reserved = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), names = new Map(data.accounts.map(a => [a.id, a.name])), into = new Map(), found = [], off = offAccounts(data);
   const list = data.transactions.filter(t => free(t) && !reserved.has(t.id)); for (const t of list) if (t.amount > 0) into.set(t.amount, [...(into.get(t.amount) || []), t]);
   for (const out of list) for (const t of (out.amount < 0 && into.get(-out.amount)) || []) {
     if (t.accountId === out.accountId || (off.has(t.accountId) && off.has(out.accountId)) || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > BETWEEN || apartKey(out, t) in data.config) continue;
     const sure = soundsLikeTransfer(said(out)) || soundsLikeTransfer(said(t)) || alike(said(out), said(t)) || alike(said(out), names.get(t.accountId)) || alike(said(t), names.get(out.accountId)) || people.some(n => alike(said(out), n) || alike(said(t), n));
-    if (sure || t.amount >= MINIMUM) found.push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 10) });
+    if (sure || (t.amount >= MINIMUM && !off.has(t.accountId) && !off.has(out.accountId))) found.push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 10) });
   }
   // Cada movimiento va en una sola pareja: gana la más próxima.
   const used = new Set(), pairs = found.sort((a, b) => a.score - b.score).filter(p => !used.has(p.out.id) && !used.has(p.into.id) && used.add(p.out.id) && used.add(p.into.id)), shut = p => closed(model, p.out) || closed(model, p.into);

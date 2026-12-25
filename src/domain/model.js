@@ -1,7 +1,7 @@
 // Reúne los registros del documento en un modelo listo para las pantallas. Cada periodo se calcula solo cuando se pide.
 import { buildPeriods } from './periods.js';
 import { balances, computePeriod } from './ledger.js';
-import { counted as countedData } from './aside.js';
+import { counted as countedData, offAccounts } from './aside.js';
 import { addMonths } from './dates.js';
 import { fromClosure } from './closing.js';
 import { salaryRule } from './salaries.js';
@@ -18,21 +18,28 @@ export function readData(provider) {
 const AHEAD = 15;
 export function buildModel(records, today) {
   let data = records;
-  const starts = [today, ...data.accounts.map(a => a.openingDate), ...data.transactions.filter(t => t.status === 'posted').map(t => t.budgetDate), ...data.stored.filter(p => p.status === 'closed').map(p => p.startDate)];
-  const first = starts.reduce((a, b) => a < b ? a : b), startDay = Number(data.config.cycleStartDay) || 1;
-  const calendar = buildPeriods({ type: data.config.periodType, startDay, stored: data.stored, first, last: addMonths(today, AHEAD) }), periods = calendar.filter(p => p.from <= today), next = calendar[periods.length];
+  const start = ({ accounts, transactions, stored }) => [today, ...accounts.map(a => a.openingDate), ...transactions.filter(t => t.status === 'posted').map(t => t.budgetDate), ...stored.filter(p => p.status === 'closed').map(p => p.startDate)].reduce((a, b) => a < b ? a : b);
+  const first = start(data), startDay = Number(data.config.cycleStartDay) || 1;
+  const calendar = buildPeriods({ type: data.config.periodType, startDay, stored: data.stored, first, last: addMonths(today, AHEAD) }), past = calendar.filter(p => p.from <= today), next = calendar[past.length];
   // Las ocurrencias de un ingreso fijo necesitan saber para qué mes cuenta un sueldo.
   const salaries = salaryRule(data, calendar); data = { ...data, salaries, sharesOf: sharing(data.config) };
   // counted: lo que ven los cálculos, sin las cuentas desactivadas. data lo tiene todo.
-  const counted = countedData(data), memo = new Map(), live = i => { if (!memo.has(i)) memo.set(i, computePeriod(counted, periods[i], today)); return memo.get(i); };
+  const counted = countedData(data), off = offAccounts(data), memo = new Map();
+  // past: todos los meses con algo guardado. periods: desde el primero que cuenta. El historial de una cuenta desactivada no añade meses vacíos a los resúmenes.
+  const from = off.size ? start(counted) : first, periods = past.filter(p => p.to >= from);
+  const live = i => { if (!memo.has(i)) memo.set(i, computePeriod(counted, periods[i], today)); return memo.get(i); };
   const closureOf = i => periods[i].closed ? data.closures.find(c => c.periodId === periods[i].row.id) ?? null : null;
+  /** Lo que se trajo a una cuenta desactivada después de cerrar el mes. No contaba al cerrarlo ni cuenta ahora. */
+  const added = (t, c) => off.has(t.accountId) && t.updatedAt > c.updatedAt, atClosing = c => off.size ? { ...data, transactions: data.transactions.filter(t => !added(t, c)) } : data;
   const differs = (c, r) => c.income !== r.income || c.expenses !== r.expense || c.adjustments !== r.adjustments;
-  /** Un cierre hecho cuando contaba una cuenta que ahora está desactivada: conserva sus cifras y se explica con todos los datos. */
-  const older = i => { const c = closureOf(i); return Boolean(c) && differs(c, live(i)) && !differs(c, computePeriod(data, periods[i], today)); };
-  return { data, counted, today, periods, next, calendar, salaries, current: periods.length - 1, accounts: balances(data, today), live, closureOf,
+  /** Un cierre hecho cuando contaba una cuenta que ahora está desactivada: conserva sus cifras y se explica con los datos de entonces. */
+  const older = i => { const c = closureOf(i); return Boolean(c) && differs(c, live(i)) && !differs(c, computePeriod(atClosing(c), periods[i], today)); };
+  return { data, counted, today, periods, past, next, calendar, salaries, current: periods.length - 1, accounts: balances(data, today), live, closureOf,
     result: i => { const c = closureOf(i); return c ? fromClosure(c) : live(i); },
     /** El cierre guardado ya no coincide con los movimientos de su periodo. */
     drifted: i => { const c = closureOf(i); return Boolean(c) && differs(c, live(i)) && !older(i); },
     /** Los datos de los que salen las cifras de un mes. */
-    dataOf: i => older(i) ? data : counted };
+    dataOf: i => older(i) ? atClosing(closureOf(i)) : counted,
+    /** El mes cerrado del que forma parte un movimiento, o null. */
+    sealed: t => { const i = periods.findIndex(p => p.closed && p.from <= t.budgetDate && t.budgetDate <= p.to), c = i >= 0 && closureOf(i); return i < 0 || (c && added(t, c)) ? null : periods[i]; } };
 }

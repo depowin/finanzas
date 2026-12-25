@@ -236,15 +236,16 @@ const ACTIONS = {
   'import-apart': b => { const n = +b.dataset.id, { choices } = memory.imp; const was = choices.get(n); choices.set(n, { ...was, apart: true, on: true, ...(was?.what?.startsWith('e:') ? { what: undefined } : {}) }); memory.imp.unsorted.add(n); review(); say('Se añadirá como un movimiento nuevo'); },
   'import-save': () => busy(saveImport),
   // Archivo con varias cuentas: primero qué es cada una, después las categorías y luego la revisión, cuenta a cuenta.
-  'set-accounts': () => { const { imp } = memory; if (known(s, imp)) { startReview(s, imp); openAccount(s, imp); } else toPairs(s, imp); draw(true); }, 'set-pairs': () => { startReview(s, memory.imp); openAccount(s, memory.imp); draw(true); },
-  'set-back': () => { const { imp } = memory; if (imp.step === 'review') toPairs(s, imp); else imp.step = 'accounts'; draw(true); }, 'set-next': () => nextAccount(),
+  'set-accounts': () => { const { imp } = memory; if (known(s, imp) || !toPairs(s, imp)) { startReview(s, imp); openAccount(s, imp); } draw(true); }, 'set-pairs': () => { startReview(s, memory.imp); openAccount(s, memory.imp); draw(true); },
+  'set-back': () => { const { imp } = memory; if (imp.step !== 'review' || !toPairs(s, imp)) imp.step = 'accounts'; draw(true); }, 'set-next': () => nextAccount(),
   'pick-pair': async b => { const key = b.dataset.id, { imp } = memory, what = await pickFor(pairOptions(s, key)); if (what === undefined || memory.imp !== imp) return; pickPair(imp, key, what); const y = scrollY; render($('#main'), VIEWS.importar(s)); scrollTo(0, y); $(`[data-do=pick-pair][data-id="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }); },
   'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
   'paper-save': savePapers, 'paper-cancel': () => { memory.arch = null; draw(true); }, 'paper-unread': () => { const { unread } = memory; Object.assign(memory, { unread: null, fileError: '' }); location.hash = 'extractos'; return addPapers([unread]); },
   'paper-folder': async () => { const { arch } = memory, id = await withSession(() => auth.pickFolder(arch.folder)); if (!id) return; if (id !== arch.folder) { arch.error = 'Esa es otra carpeta. Elige la que aparece en la ventana.'; return repaper(); } await savePapers(); },
   paper: b => openForm('paper', { id: b.dataset.id }),
   'paper-remove': b => { const x = savedStatements(s.config).find(o => o.hash === b.dataset.id); return x && confirm(`¿Quitar «${x.name}»? El PDF irá a la papelera de Drive y los movimientos se quedan como están.`) && act(async () => { await drive.trash(x.file); await state.data.commit(forgetStatement(s.model, x.hash)); }, 'Extracto quitado'); },
-  'more-months': () => { memory.months += 6; keepScroll(); },
+  // Cada vez trae más: una cuenta con años de historial no obliga a tocarlo muchas veces.
+  'more-months': () => { memory.months += Math.max(6, memory.months); keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
   dictate, 'drop-shared': async () => { await discard(); state.shared = []; draw(); say('Descartado'); },
   'shared-receipt': () => { const { file, batch } = form.data; openForm('movement', { batch }); return scan(file); },
@@ -438,19 +439,19 @@ const said = ({ count, filled }) => [count === 1 ? '1 movimiento guardado' : cou
 /** Pasa a la siguiente cuenta del archivo o, si era la última, termina. */
 function nextAccount() {
   const { imp } = memory; imp.from = imp.start.date || imp.from; if (imp.at < imp.queue.length - 1) { imp.at++; openAccount(s, imp); return draw(true); }
-  memory.imp = null; if (imp.saved) location.hash = 'movimientos'; else draw(true);
+  memory.imp = null; if (imp.saved) location.hash = imp.aside ? 'cuentas' : 'movimientos'; else draw(true);
 }
 /** Guarda lo revisado. Antes relee el documento: otra persona puede haber importado lo mismo, o un intento anterior pudo llegar sin que se supiera. */
 async function saveImport() {
   const { imp } = memory, shown = imp.count, place = imp.pdf && pdfPlace(s, imp), pdf = place?.on ? pdfItem(imp, place) : null; await withSession(reload); prepare(); let sent = imp.sent;
   if (!shown) return pdf && savePdf(pdf, '', imp); if (!(sent && state.data.get('ImportBatches', sent.batchId))) {
     VIEWS.importar(s); if (imp.count !== shown) throw new AppError('Mientras revisabas se ha guardado algo nuevo. Ya está comparado otra vez: revísalo y guarda.');
-    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format, imp.off) : [])] });
+    sent = imp.sent = importChanges(imp.model, imp.plan, { fileName: imp.name, profile: profileOf(s, imp), begin: [...(imp.begin?.changes ?? []), ...(imp.set ? rememberGathered(s.model, imp.who, imp.pairs, imp.format) : [])] });
   }
   const at = periodOf(s.model.periods, imp.statement.to)?.from; await store(() => state.data.get('ImportBatches', sent.batchId) || state.data.commit(sent.changes), said(sent), true);
   if (imp.set) { imp.saved += sent.count + sent.filled; if (imp.at < imp.queue.length - 1) return nextAccount(); }
   if (pdf && !await savePdf(pdf, said(sent), imp)) return;
-  Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0) setPagerIndex(i); location.hash = 'movimientos';
+  Object.assign(memory, { imp: null, lastAccount: imp.accountId, filter: 'todos', query: '' }); const i = s.model.periods.findIndex(p => p.from === at); if (i >= 0 && !imp.aside) setPagerIndex(i); location.hash = !imp.aside ? 'movimientos' : imp.set ? 'cuentas' : `cuenta/${imp.accountId}`;
 }
 
 /** Guarda el PDF que se acaba de revisar. Si no se puede, queda en Extractos para repetirlo; lo importado ya está a salvo. */

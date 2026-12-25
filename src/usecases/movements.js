@@ -5,6 +5,7 @@ import { AppError } from '../data/errors.js';
 import { periodOf } from '../domain/periods.js';
 import { formatDate } from '../domain/dates.js';
 import { ACCOUNT_ORDER } from '../domain/accounts.js';
+import { isOff } from '../domain/aside.js';
 import { assertActive, assertSpends } from './misplaced.js';
 import { readySplit, setParts } from './split.js';
 
@@ -73,7 +74,8 @@ export function orderAccounts({ data }, ids) {
 }
 export function saveAccount(model, record) {
   const old = record.version ? model.data.accounts.find(a => a.id === record.id) : null, moved = !old || old.openingBalance !== record.openingBalance || old.openingDate !== record.openingDate;
-  const closed = model.data.stored.some(p => p.status === 'closed' && p.endDate >= (old && old.openingDate < record.openingDate ? old.openingDate : record.openingDate));
+  // Lo de una cuenta desactivada no cuenta en ningún mes, tampoco en los cerrados.
+  const closed = !isOff(record) && model.data.stored.some(p => p.status === 'closed' && p.endDate >= (old && old.openingDate < record.openingDate ? old.openingDate : record.openingDate));
   if (moved && closed) throw new AppError('El saldo inicial afectaría a un mes ya cerrado. Usa una fecha posterior al último cierre o «Ajustar saldo».');
   const first = model.data.transactions.filter(t => t.accountId === record.id && t.bankDate).map(t => t.bankDate).sort()[0];
   if (first && record.openingDate > first) throw new AppError(`La cuenta tiene movimientos desde el ${formatDate(first)}. El saldo inicial no puede ser posterior.`);
