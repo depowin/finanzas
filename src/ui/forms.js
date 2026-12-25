@@ -5,6 +5,7 @@ import { categoryField } from './picker.js';
 import { FREQUENCY } from './plan.js';
 import { button, money, movementRow, PERIOD, sums } from './common.js';
 import { icon, jar } from './drawings.js';
+import { canListen } from './voice.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 import { formatDate, shortDate } from '../domain/dates.js';
 import { periodOf } from '../domain/periods.js';
@@ -69,12 +70,12 @@ export const movementText = (f, t) => ({ payee: text(f, 'description'), text: [t
 
 export const FORMS = {
   movement: {
-    open(s, { t = null, virtual = false, planned = false }) {
+    open(s, { t = null, virtual = false, planned = false, batch = '' }) {
       const pair = t?.transferId ? s.model.data.transactions.filter(x => x.transferId === t.transferId) : [], from = pair.find(x => x.amount < 0)?.accountId ?? t?.accountId, to = pair.find(x => x.amount > 0)?.accountId;
       const type = t?.type ?? 'expense', date = virtual ? (t.expectedDate < s.model.today ? t.expectedDate : s.model.today) : t?.bankDate ?? t?.expectedDate ?? s.model.today, refund = type === 'expense' && t?.amount > 0, own = periodOf([...s.model.periods, s.model.next], date), counted = t && !virtual && periodOf([...s.model.periods, s.model.next], t.budgetDate), elsewhere = virtual ? periodOf([...s.model.periods, s.model.next], t.budgetDate) : counted, shift = elsewhere && elsewhere !== own ? elsewhere.from : '';
       const choices = periodChoices(s, date); if (shift && !choices.some(([k]) => k === shift)) choices.push([shift, `${elsewhere.name} ${elsewhere.label}`]);
       const others = t && !virtual ? twins(s.model, t).length : 0, reserves = s.model.data.reserves.filter(r => r.status === 'active' || r.id === s.uses.get(t?.id)).map(r => [r.id, `${r.name}, ${formatMoney(reserveBalance(s.model, r.id, t?.id))}`]), fixed = type === 'adjustment', turn = t && !virtual && ['income', 'expense'].includes(type) && active(s).some(a => a.id !== t.accountId), only = turn && html`data-for="expense income"`, split = t && !virtual && s.canSplit(t), group = pair.length ? pair : [t];
-      return form(virtual ? t.description : t ? 'Editar movimiento' : planned ? 'Añadir gasto previsto' : 'Añadir movimiento', html`${!t && !planned && html`<div class="scan"><label class="btn file">${icon('scan')}Escanear recibo<input type="file" accept="image/*" capture="environment" data-scan="1"></label><label class="link file">Elegir foto o PDF<input type="file" accept="image/*,application/pdf" data-scan="1"></label><p role="status" id="scan-state"></p></div>`}${virtual && html`<p class="dim">Previsto para el ${formatDate(t.expectedDate)}. Ajusta el importe y la fecha a lo que diga el banco.</p>`}
+      return form(virtual ? t.description : t ? 'Editar movimiento' : planned ? 'Añadir gasto previsto' : 'Añadir movimiento', html`${!t && !planned && html`${batch && html`<p class="dim">${batch}</p>`}<div class="scan">${canListen && html`<button type="button" class="btn" data-do="dictate" aria-pressed="false">${icon('voz')}<span>Dictar</span></button>`}<label class="btn file">${icon('scan')}<span>Escanear</span><input type="file" accept="image/*" capture="environment" data-scan="1" aria-label="Escanear un recibo con la cámara"></label><label class="btn file">${icon('archivo')}<span>Foto o PDF</span><input type="file" accept="image/*,application/pdf" data-scan="1" aria-label="Elegir la foto o el PDF de un recibo"></label><p role="status" id="scan-state"></p></div>`}${virtual && html`<p class="dim">Previsto para el ${formatDate(t.expectedDate)}. Ajusta el importe y la fecha a lo que diga el banco.</p>`}
         ${split && html`${fixed && html`<p class="dim">Pasó a otra cuenta vuestra antes de que esa cuenta empezara en la app. No cuenta como ingreso ni como gasto.</p>`}${bothSides(s, group, t)}<p>${button(fixed ? `Contarlo como ${t.amount < 0 ? 'gasto' : 'ingreso'}` : 'Separar: no es el mismo dinero', 'split-transfer', { id: t.id }, 'link')}</p>`}
         ${fixed ? !split && html`<p class="dim">Este ajuste viene de comprobar el saldo de la cuenta. Puedes borrarlo si no era correcto.</p>` : html`<div class="seg kinds" role="group" aria-label="Tipo">${[['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Entre cuentas']].map(([k, n]) => html`<label><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''} ${(virtual || t) && k !== type && !(turn && k === 'transfer') ? 'disabled' : ''}>${n}</label>`)}</div>
         <div class="pair" ${only}>${amountField('Importe (€)', 'amount', t ? Math.abs(t.amount) : null)}${field('Fecha', 'date', html`type="date" required value="${date}"`)}</div>
@@ -119,6 +120,11 @@ export const FORMS = {
     },
     draft: s => ({ pairs: s.likely.pairs.map(p => [p.out.id, p.into.id]) }),
     save(s, f, { pairs }) { const chosen = new Set(f.getAll('pair')), n = chosen.size; return { changes: settlePairs(s.model, pairs, chosen), message: !n ? 'No se volverán a proponer' : n === 1 ? '1 pareja unida' : `${n} parejas unidas`, pour: true }; }
+  },
+  /** Un PDF llegado con «Compartir» puede ser un recibo o un extracto. */
+  shared: {
+    open: (s, { file, batch }) => html`<h2 id="dlg-t">¿Qué es este PDF?</h2><p class="dim full">${[batch, file.name].filter(Boolean).join(', ')}</p><div class="acts below">${button('Un recibo', 'shared-receipt', {}, 'btn main')}${button('Un extracto del banco', 'shared-statement')}</div><p>${button('Descartar', 'close', {}, 'link')}</p>`,
+    draft: () => ({})
   },
   /** Los movimientos de un grupo de la pantalla de asignar categorías. */
   'sort-moves': {

@@ -16,6 +16,8 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 | Datos financieros | Solo en memoria |
 | Identificador del documento y modo claro u oscuro | `localStorage`; no son sensibles |
 | Extractos y fotos de recibos | Solo en memoria mientras se revisan. No se envían a ningún servicio |
+| Archivos llegados con «Compartir» | En una caja de la caché del navegador, sin cifrar, hasta que se abren, se descartan o se cierra la sesión. Si nadie los abre, se borran al abrir la app pasado un día |
+| Voz | La app no la graba ni la guarda. El navegador suele enviar el audio a un servicio suyo para convertirlo en texto; en Chrome, el de Google. Solo mientras se usa «Dictar» |
 | Código de la app y bibliotecas | Caché del navegador, para abrir sin conexión |
 
 ## Medidas en el código
@@ -32,6 +34,7 @@ Solo `drive.file`: archivos que cada persona crea o elige con la app. Sirve para
 - **Quien pueda cambiar este repositorio puede cambiar la app** y leer los datos de quien entre. Activa la verificación en dos pasos en GitHub y no des acceso de escritura a nadie más.
 - **Origen compartido.** Las demás páginas de `depowin.github.io` comparten origen con esta. Un fallo en una de ellas podría afectar a la app. Antes de usar datos reales hay que decidir si se separa en su propia dirección.
 - La copia de seguridad descargada no va cifrada.
+- Otra web podría enviar un archivo a la dirección de «Compartir». Solo conseguiría que la app ofrezca un formulario por revisar: no puede leer nada ni guardar sin que alguien pulse «Guardar».
 - Un editor puede cambiar la hoja a mano. La app avisa de las filas que no entiende; Google conserva el historial.
 
 ## Procedimientos

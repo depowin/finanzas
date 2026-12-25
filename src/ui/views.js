@@ -12,11 +12,13 @@ import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
 import { sortingView } from './sorting.js';
 import { getMode } from './theme.js';
+import { countOf } from './inbox.js';
 
 export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['presupuestos', 'Presupuestos'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
-export const gate = ({ ready, busy, error }) => html`<div class="gate">${shelfOfJars()}<h1>Sabed qué podéis gastar sin tocar el ahorro</h1><p>Entra con la cuenta de Google que tiene acceso al documento familiar. La app solo ve los archivos que crees o elijas con ella.</p>${error && html`<p class="neg" role="alert">${error}</p>`}<button class="btn main" data-do="in" ${ready && !busy ? '' : 'disabled'}>${busy ? 'Abriendo…' : 'Continuar con Google'}</button><button class="btn" data-do="other" ${ready && !busy ? '' : 'disabled'}>Usar otra cuenta</button></div>`;
+/** shared: lo que ha llegado con «Compartir» y espera a que alguien entre. */
+export const gate = ({ ready, busy, error, shared }) => html`<div class="gate">${shelfOfJars()}${shared.length ? html`<h1>Tienes ${countOf(shared)} por anotar</h1><p>Entra con Google y se abrirá para que lo revises. Hasta entonces espera en este dispositivo; al abrirlo se borra.</p>` : html`<h1>Sabed qué podéis gastar sin tocar el ahorro</h1><p>Entra con la cuenta de Google que tiene acceso al documento familiar. La app solo ve los archivos que crees o elijas con ella.</p>`}${error && html`<p class="neg" role="alert">${error}</p>`}<button class="btn main" data-do="in" ${ready && !busy ? '' : 'disabled'}>${busy ? 'Abriendo…' : 'Continuar con Google'}</button><button class="btn" data-do="other" ${ready && !busy ? '' : 'disabled'}>Usar otra cuenta</button>${shared.length > 0 && html`<button class="link" data-do="drop-shared">${shared.length === 1 ? 'Descartarlo' : 'Descartarlos'}</button>`}</div>`;
 
 export const link = ({ user, invited, error, busy }) => html`<div class="gate">${shelfOfJars()}<h1>${invited ? 'Abre el documento que te han compartido' : 'Elige vuestro documento familiar'}</h1><p>Has entrado como ${user.email}.</p>${error && html`<p class="neg" role="alert">${error}</p>`}
   ${invited ? html`<p>Selecciónalo en la ventana de Google. Solo hace falta la primera vez.</p><button class="btn main" data-do="pick" ${busy ? 'disabled' : ''}>Abrir documento compartido</button><button class="btn" data-do="noinvite" ${busy ? 'disabled' : ''}>Usar otro documento</button>`

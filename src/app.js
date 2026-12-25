@@ -34,6 +34,9 @@ import { readFile, useColumns } from './import/read.js';
 import { importChanges, undoImport } from './usecases/importing.js';
 import { guess } from './import/classify.js';
 import { scanReceipt } from './ui/scan.js';
+import { listen } from './ui/voice.js';
+import { discard, take, waiting } from './ui/inbox.js';
+import { readSpoken } from './import/spoken.js';
 import { periodOf } from './domain/periods.js';
 
 // Otra web no puede incrustar la app en un marco para engañar a quien la usa.
@@ -42,9 +45,9 @@ if (self !== top) { document.body.textContent = 'Abre la app directamente en su 
 const DOC = 'finanzas.documento';
 const remembered = { get: () => { try { return localStorage.getItem(DOC); } catch { return null; } }, set: id => { try { if (id) localStorage.setItem(DOC, id); else localStorage.removeItem(DOC); } catch { /* sin almacenamiento */ } } };
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
-const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0 };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', sort: freshSorting(), folds: new Set() });
-let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false;
+const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', sort: freshSorting(), folds: new Set(), queue: [], arrived: 0 });
+let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false, voice = null;
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
 const explain = e => e instanceof AppError ? e.message : 'Algo no ha funcionado. Recarga la página e inténtalo de nuevo.';
@@ -95,7 +98,7 @@ async function openDocument(id) {
   const p = new SheetsProvider({ call, documentId: id, author: state.user.email }); await p.open(state.user); enter(p);
 }
 function enter(p) { state.data = p; state.invited = null; state.loadedAt = Date.now(); remembered.set(p.documentId); memory = fresh(); s = null; stale = false; }
-function leave() { auth.signOut(); Object.assign(state, { user: null, data: null, error: '', busy: '' }); s = null; memory = fresh(); form = null; document.querySelectorAll('dialog[open]').forEach(d => { d.close(); render(d, ''); }); history.replaceState(null, '', location.pathname); draw(true); }
+function leave() { auth.signOut(); discard(); Object.assign(state, { user: null, data: null, error: '', busy: '', shared: [] }); s = null; memory = fresh(); form = null; document.querySelectorAll('dialog[open]').forEach(d => { d.close(); render(d, ''); }); history.replaceState(null, '', location.pathname); draw(true); }
 
 async function enterWithGoogle(choose) {
   state.error = '';
@@ -164,10 +167,13 @@ const ACTIONS = {
   'undo-import': b => confirm('¿Deshacer esta importación? Se borrará lo que añadió y lo que ya teníais volverá a como estaba.') && change(() => undoImport(state.data, s.model, b.dataset.id), 'Importación deshecha', true),
   'more-months': () => { memory.months += 6; keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
+  dictate, 'drop-shared': async () => { await discard(); state.shared = []; draw(); say('Descartado'); },
+  'shared-receipt': () => { const { file, batch } = form.data; openForm('movement', { batch }); return scan(file); },
+  'shared-statement': () => { const { file } = form.data; openStatement(file); $('#dlg').close(); },
   close: () => $('#dlg').close()
 };
 /** Paso de entrada: muestra espera y error en la propia pantalla. */
-async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } }
+async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) await receive(); }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
 function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
@@ -222,18 +228,42 @@ const act = (fn, message, moved) => busy(() => store(fn, message, moved));
 const change = (changes, message, moved) => act(() => state.data.commit(changes()), message, moved);
 const erase = (table, id, message) => { const x = state.data.get(table, id); return confirm(`¿Borrar «${x.name}»?`) && change(() => [{ table, op: 'delete', record: x }], message); };
 
+/** Lo llegado con «Compartir» espera en el dispositivo hasta que hay sesión, documento y una cuenta donde anotarlo. */
+async function receive() {
+  if (!state.shared.length || !s) return; if (!s.canEdit) { await discard(); state.shared = []; return say('Puedes consultar los datos, pero no añadir recibos.'); }
+  if (!s.accounts.some(a => a.status === 'active')) return say('Añade primero una cuenta y se abrirá lo que has compartido.');
+  state.shared = []; memory.queue = await take(); memory.arrived = memory.queue.length; nextShared();
+}
+function nextShared() {
+  if (!s || !memory.queue.length || $('dialog[open]')) return; const { kind, file } = memory.queue.shift(), n = memory.arrived, batch = n > 1 ? `${n - memory.queue.length} de ${n}` : '';
+  if (kind === 'table') return openStatement(file); if (kind === 'pdf') return openForm('shared', { file, batch }); openForm('movement', { batch }); scan(file);
+}
+/** Los extractos se revisan de uno en uno, así que los demás no se abren. */
+function openStatement(file) { const { length } = memory.queue; memory.queue = []; location.hash = 'importar'; openFile(file); if (length) say('Los extractos se importan de uno en uno. Comparte los demás cuando acabes con este.'); }
+
+/** Escucha una frase y rellena el formulario abierto. Pulsar otra vez deja de escuchar. */
+async function dictate(b) {
+  if (voice) return voice.stop(); const mine = form, open = () => form === mine && $('#dlg').open, label = on => { if (!b.isConnected) return; b.setAttribute('aria-pressed', on); $('span', b).textContent = on ? 'Parar' : 'Dictar'; }, tell = t => { if (open()) render($('#scan-state'), t); };
+  const now = voice = listen(t => tell(`«${t}»`)); label(true); tell(html`Te escucho. Por ejemplo: «doce con cincuenta en la panadería ayer».<small class="dim">El navegador envía el audio a su servicio de voz para escribirlo.</small>`);
+  let heard; try { heard = await now.done; } catch (e) { return tell(explain(e)); } finally { if (voice === now) voice = null; label(false); } if (!heard || !open()) return;
+  const names = s.model.data.transactions.slice(-1500).map(t => t.merchant || t.description).filter(t => !/\d/.test(t) && t.split(' ').length < 4), accounts = s.accounts.filter(a => a.status === 'active' && a.type !== 'investment'), read = heard.map(t => readSpoken(t, { today: s.model.today, accounts, names })), best = Math.max(0, read.findIndex(x => x.amount)), r = read[best], f = $('#form'), total = f.elements.amount; if (r.many) total.value = '';
+  fillIn(f, { ...r, merchant: r.merchant || null }); if (r.accountId) f.elements.accountId.value = r.accountId; if (f.elements.refund.checked !== r.refund) { f.elements.refund.checked = r.refund; if (r.refund) f.elements.refund.closest('details').open = true; }
+  tell([`He oído: «${heard[best]}».`, r.many ? 'Has dicho varios importes: escribe tú el total.' : total.value ? 'Compruébalo antes de guardar.' : 'Falta el importe.', twinOf(r)].filter(Boolean).join(' ')); if (!total.value) total.focus({ preventScroll: true });
+}
+/** Escribe en el formulario lo leído de un recibo o de lo dicho. Lo que falta se queda como estaba. */
+function fillIn(f, { kind = 'expense', amount, date, description, merchant }) {
+  const set = (name, value) => { f.elements[name].value = value; }, type = $(`[name=type][value=${kind}]`, f); if (!type.checked) { type.checked = true; form.chosen = false; setCategory(s, f, null); fit(); }
+  if (amount) set('amount', moneyInput(amount)); if (date) { set('date', date); fill(f.elements.period, periodChoices(s, date)); f.elements.posted.checked = date <= s.model.today; } if (description) { set('description', description); set('merchant', merchant ?? ''); propose(); }
+}
+const twinOf = ({ kind = 'expense', amount, date }) => { const t = amount && kind === 'expense' && s.model.data.transactions.find(x => x.amount === -amount && (x.bankDate || x.expectedDate) === (date ?? s.model.today)); return t ? `Ojo: ya hay un gasto igual ese día, «${t.description}».` : ''; };
 /** Rellena el formulario abierto con lo leído del recibo. Lo dudoso se dice, pero no se escribe por la persona. */
 async function scan(file) {
-  const mine = form, f = $('#form'), open = () => form === mine && $('#dlg').open, tell = t => { if (open()) $('#scan-state').textContent = t; };
+  voice?.cancel(); const mine = form, f = $('#form'), open = () => form === mine && $('#dlg').open, tell = t => { if (open()) $('#scan-state').textContent = t; };
   let r; try { r = await scanReceipt(file, s.model.today, tell); } catch (e) { return tell(explain(e)); } if (!open()) return;
   // Si no se lee ni el total ni la fecha, el nombre tampoco es de fiar.
   if (!r.sure && !r.date) r.merchant = '';
-  const set = (name, value) => { f.elements[name].value = value; }, seen = []; const expense = $('[name=type][value=expense]'); if (!expense.checked) { expense.checked = true; setCategory(s, f, null); fit(); }
-  if (r.amount && r.sure) { set('amount', moneyInput(r.amount)); seen.push(`total de ${formatMoney(r.amount)}`); }
-  if (r.date) { set('date', r.date); fill(f.elements.period, periodChoices(s, r.date)); seen.push(`fecha ${formatDate(r.date)}`); }
-  if (r.merchant) { set('description', r.merchant); set('merchant', r.merchant); propose(); seen.push(r.merchant); }
-  const twin = r.sure && s.model.data.transactions.find(t => t.amount === -r.amount && (t.bankDate || t.expectedDate) === (r.date ?? s.model.today));
-  tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', twin ? `Ojo: ya hay un gasto igual ese día, «${twin.description}».` : ''].filter(Boolean).join(' '));
+  fillIn(f, { amount: r.sure ? r.amount : null, date: r.date, description: r.merchant, merchant: r.merchant }); const seen = [r.amount && r.sure && `total de ${formatMoney(r.amount)}`, r.date && `fecha ${formatDate(r.date)}`, r.merchant].filter(Boolean);
+  tell([seen.length ? `Leído: ${seen.join(', ')}. Compruébalo antes de guardar.` : 'No se lee bien. Prueba con más luz y el recibo estirado, o escríbelo a mano.', r.amount && !r.sure ? `Parece que el total es ${formatMoney(r.amount)}, pero no se ve claro: escríbelo tú.` : !r.amount && seen.length ? 'El total no se ve claro: escríbelo tú.' : '', r.sure ? twinOf(r) : ''].filter(Boolean).join(' '));
   if (!r.sure) f.elements.amount.focus({ preventScroll: true });
 }
 
@@ -311,12 +341,15 @@ document.addEventListener('submit', e => {
     if (p) memory.report = null;
   });
 });
+// Al cerrar un formulario se deja de escuchar y se abre lo siguiente que se haya compartido.
+$('#dlg').addEventListener('close', () => { voice?.cancel(); if (memory.queue.length) nextShared(); else if (state.shared.length) receive(); });
 addEventListener('hashchange', () => { readInvite(); if (state.invited && state.data) state.data = null; draw(true); });
 addEventListener('themechange', paintTheme); new ResizeObserver(paintChart).observe($('#main'));
 // Al volver a la app, trae los cambios de la otra persona si no hay nada a medias.
 document.addEventListener('visibilitychange', async () => { if (document.hidden || !state.data || !auth.getToken() || $('dialog[open]') || Date.now() - state.loadedAt < 60000) return; state.loadedAt = Date.now(); try { await state.data.load(); if (!$('dialog[open]')) keepScroll(); } catch { /* se reintentará al actualizar o guardar */ } });
 
-readInvite(); paintTheme(); draw();
+readInvite(); paintTheme(); const sent = location.hash === '#recibido'; if (sent) history.replaceState(null, '', location.pathname); draw();
+waiting().then(list => { state.shared = list; if (list.length) if (state.data) receive(); else draw(); if (sent && !list.length) say('No ha llegado ningún recibo. Entra y elígelo desde «Añadir», en «Foto o PDF».'); });
 const start = async () => { try { await auth.prepare(); state.ready = true; state.error = ''; } catch (e) { state.error = explain(e); } draw(); };
 start(); addEventListener('online', () => { if (!state.ready) start(); });
 onPull(() => Boolean(state.data) && !$('dialog[open]'), async () => { try { await ACTIONS.refresh(); } catch (e) { say(explain(e)); } });

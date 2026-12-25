@@ -121,7 +121,8 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 .fields{display:grid;gap:14px}#columns{display:grid;gap:18px;margin-top:22px}#columns.one [data-way=two],#columns.two [data-way=one]{display:none}.peek{border:1px solid var(--line);border-radius:12px;padding:0 14px 4px}.peek td,.peek th{text-align:left;font-size:14px}
 @media(min-width:720px){.fields{grid-template-columns:repeat(3,1fr);align-items:end}.rows>.imp{grid-template-columns:1fr 260px 130px;align-items:start}.imp>.num{grid-column:3;grid-row:1;text-align:right}.imp select{grid-column:2;grid-row:1;margin:0}.linked{grid-column:1/3}.savebar .main{flex:none}}
 @media(min-width:960px){.savebar{bottom:0;margin:28px -28px -28px;padding:16px 28px;border-radius:0 0 24px 24px}}
-.scan{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}.scan .btn{flex:1 1 auto}.scan .link{position:relative;overflow:hidden;min-height:44px;cursor:pointer;display:block}.scan p{flex:1 1 100%;background:var(--soft);border-radius:12px;padding:10px 14px;font-size:15px}.scan p:empty{display:none}
+.scan{display:flex;flex-wrap:wrap;gap:8px}.scan .btn{flex:1 1 0;flex-direction:column;gap:3px;min-height:60px;padding:8px 4px;font-size:14px;line-height:1.2}.scan [aria-pressed=true]{background:var(--coral);border-color:var(--coral);color:var(--dark)}.scan [aria-pressed=true] .ic{animation:hear 1.1s ease-in-out infinite alternate}@keyframes hear{to{transform:scale(1.25)}}@media(prefers-reduced-motion:reduce){.scan [aria-pressed=true] .ic{animation:none}}
+.scan p{flex:1 1 100%;background:var(--soft);border-radius:12px;padding:10px 14px;font-size:15px}.scan p:empty{display:none}.scan p small{display:block;margin-top:4px}
 
 /* Cuentas e inversiones */
 a.acc{text-decoration:none;color:inherit;touch-action:manipulation}.acc b,.acc small{display:block}.acc b{font-weight:600;line-height:1.3;overflow-wrap:anywhere}.accs>li:not(.swipe)>.acc{height:100%}

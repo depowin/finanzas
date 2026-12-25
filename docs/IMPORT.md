@@ -1,6 +1,6 @@
-# Importar extractos y escanear recibos
+# Importar extractos, escanear recibos y dictar gastos
 
-Todo se lee en el dispositivo. El archivo y la foto no se envían ni se guardan; solo llega a la hoja lo que la persona confirma.
+Los archivos y las fotos se leen en el dispositivo. No se envían ni se guardan; solo llega a la hoja lo que la persona confirma. La voz es distinta: la convierte en texto el navegador, que suele enviar el audio a un servicio suyo.
 
 ## Recorrido de un extracto
 
@@ -70,3 +70,27 @@ Los formatos admitidos se han elegido por ser habituales. No indican qué bancos
 - La foto se lee con Tesseract en el dispositivo. Si el tique lleva el código QR fiscal alemán y el navegador sabe leerlo, el total y la fecha salen de él.
 - El total solo se escribe en el formulario si está confirmado: por el QR, por la línea de pago del propio recibo o porque dos lecturas distintas coinciden. Si no, la app lo dice y deja el campo vacío.
 - Si ese día ya hay un gasto igual, avisa.
+
+### Recibir recibos con «Compartir»
+
+En Android, con la app instalada desde Chrome, «Compartir» en la galería o en otra app ofrece «Remanso» para fotos, PDF, CSV y Excel. No funciona en iPhone ni en el ordenador: ahí se elige el archivo desde «Añadir».
+
+1. Android entrega el archivo a `sw.js`, que lo deja en una caja de la caché del navegador, porque al abrirse la app todavía no hay sesión.
+2. La entrada avisa de lo que espera y permite descartarlo.
+3. Con la sesión y el documento abiertos, la app lo saca, vacía la caja y abre el formulario ya leído. Con varios, los abre de uno en uno. Un PDF puede ser un recibo o un extracto: lo pregunta. Un CSV o un Excel va a la revisión de importación.
+
+Nada se guarda en la hoja sin pulsar «Guardar». Lo que nadie abre se borra al abrir la app pasado un día. Se admiten 10 archivos de hasta 25 MB cada vez.
+
+Un cambio en `share_target` del manifiesto no llega enseguida a las apps ya instaladas: Chrome lo revisa como mucho una vez al día y espera a que el móvil esté cargando y con wifi. Volver a instalarla lo adelanta.
+
+## Dictar un gasto
+
+«Dictar», en «Añadir», escucha una frase y rellena el formulario (`src/ui/voice.js` y `src/import/spoken.js`). Entiende:
+
+- **Importe:** «doce con cincuenta», «12 euros», «mil doscientos», «50 céntimos», «doce y medio». Si se dicen varios importes distintos, no elige ninguno. «Doce con cinco» son 12,05 €.
+- **Fecha:** hoy, ayer, anteayer, hace tres días, el lunes, el día 3, el 3 de marzo. Sin año ni mes, la más reciente. Si no se dice, se queda la que hubiera.
+- **Qué y dónde:** «gasolina en Aral». Los comercios habituales y los que ya usa la familia se reconocen por cómo suenan.
+- **Ingreso o devolución:** «he cobrado…», «me han pagado…», «me han devuelto…».
+- **Cuenta:** «con la tarjeta de…» seguido del nombre de una cuenta, o «en efectivo» si solo hay una de efectivo.
+
+La categoría se propone igual que al escribir. Una segunda frase corrige solo lo que diga. El botón no aparece si el navegador no reconoce la voz.
