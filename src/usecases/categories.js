@@ -5,6 +5,7 @@ import { categoryTree } from '../domain/categories.js';
 import { periodOf } from '../domain/periods.js';
 import { payeeKey } from '../import/classify.js';
 import { plain } from '../import/values.js';
+import { follow, saveSalaryRule } from './salaries.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 
@@ -42,15 +43,18 @@ export function deleteCategory(model, id) {
 }
 
 /** Une una categoría con otra: lo que era de la primera pasa a la segunda y la primera desaparece. Si las dos tienen límite, queda el de la segunda. */
-export function joinCategories(model, fromId, toId) {
+export function joinCategories(model, fromId, toId, inside = false) {
   const { categories, budgets } = model.data, tree = categoryTree(categories), from = categories.find(c => c.id === fromId), to = categories.find(c => c.id === toId), subs = tree.subs(fromId);
   if (!from || !to || from === to || from.kind !== to.kind) throw new AppError('Esas dos categorías no se pueden unir.');
   if (subs.length && tree.parent(toId)) throw new AppError(`«${from.name}» tiene subcategorías. Cámbialas de sitio antes de unirla.`);
   const [moves, incomes, fixed, rules] = usesOf(model, fromId); if (moves.some(t => periodOf(model.periods, t.budgetDate)?.closed)) throw new AppError(`«${from.name}» se usa en meses ya cerrados, así que no se puede unir. Puedes cambiarle el nombre.`);
+  const twinOf = x => tree.subs(toId).find(y => plain(y.name) === plain(x.name)), into = new Map([[fromId, toId], ...subs.filter(twinOf).map(x => [x.id, twinOf(x).id])]);
+  // Si alguna de las que desaparecen se había elegido como sueldo, lo pasa a ser la que queda.
+  const { picked, days } = model.salaries, pay = !inside && picked?.some(id => into.has(id)) ? saveSalaryRule(model, { days, categories: [...new Set(picked.map(id => into.get(id) ?? id))] }) : [];
   const moved = table => x => change(table, { ...x, categoryId: toId }), limits = budgets.filter(b => b.categoryId === fromId), taken = new Set(budgets.filter(b => b.categoryId === toId).map(b => b.periodId ?? ''));
-  return [...moves.map(moved('Transactions')), ...incomes.map(moved('IncomeRules')), ...fixed.map(moved('RecurringExpenses')), ...rules.map(moved('CategoryRules')),
+  return [...pay, ...recategorize(model, moves, toId), ...incomes.map(moved('IncomeRules')), ...fixed.map(moved('RecurringExpenses')), ...rules.map(moved('CategoryRules')),
     ...limits.map(b => taken.has(b.periodId ?? '') ? { table: 'Budgets', op: 'delete', record: { id: b.id, version: b.version } } : change('Budgets', { ...b, categoryId: toId })),
-    ...subs.flatMap(x => { const twin = tree.subs(toId).find(y => plain(y.name) === plain(x.name)); return twin ? joinCategories(model, x.id, twin.id) : [change('Categories', { ...x, parentId: toId })]; }),
+    ...subs.flatMap(x => { const twin = twinOf(x); return twin ? joinCategories(model, x.id, twin.id, true) : [change('Categories', { ...x, parentId: toId })]; }),
     { table: 'Categories', op: 'delete', record: { id: from.id, version: from.version } }];
 }
 
@@ -74,4 +78,5 @@ export function twins(model, t) {
   const key = x => `${x.amount < 0 ? '-' : '+'}${payeeKey(x.merchant || x.description)}`, mine = key(t); if (mine.length < 2 || !['income', 'expense'].includes(t.type)) return [];
   return model.data.transactions.filter(x => x.id !== t.id && x.type === t.type && x.categoryId === t.categoryId && key(x) === mine && !periodOf(model.periods, x.budgetDate)?.closed);
 }
-export const recategorize = (list, categoryId) => list.map(t => change('Transactions', { ...t, categoryId }));
+/** Al pasar a ser un sueldo, o dejar de serlo, cuenta para el mes que le toque. */
+export const recategorize = (model, list, categoryId) => list.map(t => change('Transactions', follow(model, t, { ...t, categoryId })));

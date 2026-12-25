@@ -1,11 +1,15 @@
 // Reúne lo que necesitan las pantallas: datos del modelo, nombres y lo que la persona tiene abierto.
 import { categoryTree } from '../domain/categories.js';
+import { formatDate } from '../domain/dates.js';
 import { forecast } from '../domain/forecast.js';
+import { periodOf } from '../domain/periods.js';
 import { chart } from './chart.js';
+import { PERIOD } from './common.js';
 import { look } from './drawings.js';
 import { notices } from './views.js';
 import { buildBook } from '../import/classify.js';
 import { toRefine, toSort, unsorted } from '../usecases/sorting.js';
+import { firstSalary, strays } from '../usecases/salaries.js';
 import { canSplit, likelyPairs } from '../usecases/transfers.js';
 
 const PAST = 6, FUTURE = 8;
@@ -15,7 +19,7 @@ export function screen({ provider, user, model, memory }) {
   const pairs = new Map(); for (const t of data.transactions) if (t.transferId) pairs.set(t.transferId, [...(pairs.get(t.transferId) || []), t]);
   const visible = data.transactions.filter(t => !t.transferId || t === (pairs.get(t.transferId).find(x => x.amount < 0) ?? pairs.get(t.transferId)[0]));
   for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
-  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(data, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: model.accounts.slice().sort(byName), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
@@ -30,13 +34,18 @@ export function screen({ provider, user, model, memory }) {
     /** Compras, ventas y cambios de valor: van en Inversiones, no con los movimientos del banco. */
     invested: t => investments.has(t.accountId) || Boolean(t.transferId && pairs.get(t.transferId)?.some(x => investments.has(x.accountId))),
     movements: i => { const p = model.periods[i]; return visible.filter(t => t.budgetDate >= p.from && t.budgetDate <= p.to); },
-    later: () => visible.filter(t => t.budgetDate > now.to).sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
+    /** Lo que cuenta para otros meses, con los cobros previstos de este mes que son del siguiente. */
+    later: () => [...visible.filter(t => t.budgetDate > now.to), ...current.ahead.filter(t => t.virtual)].sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
     transfers: () => visible.filter(t => t.transferId).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),
-    find: id => visible.find(t => t.id === id) ?? current.due.find(t => t.id === id),
+    find: id => visible.find(t => t.id === id) ?? [...current.due, ...current.ahead].find(t => t.id === id),
     shown: t => (visible.includes(t) ? t : visible.find(x => x.transferId === t.transferId) ?? t).id,
     points: () => [...model.periods.slice(Math.max(0, model.current - PAST), model.current).map((p, k) => ({ name: p.name, end: model.result(Math.max(0, model.current - PAST) + k).total, past: true })), ...shown().slice(0, FUTURE + 1)],
     /** Gastos e ingresos que parecen el mismo dinero en dos cuentas, y si un movimiento unido se puede separar. */
     get likely() { return pairsFound ??= likelyPairs(model, users.map(u => u.name)); }, canSplit: t => canSplit(provider, model, t),
+    /** Sueldos de final de mes que todavía cuentan para su mes, y el que falta si las cuentas empezaron con este mes. */
+    get strays() { return paysFound ??= strays(model).list; }, get firstPay() { return firstPay === undefined ? firstPay = firstSalary(model) : firstPay; },
+    /** Mes para el que cuenta una fecha: «enero 2027». */
+    monthOf: date => { const p = periodOf(model.calendar, date); return p ? PERIOD(p) : formatDate(date); },
     /** Lo aprendido para proponer categorías, y los movimientos guardados a los que les falta. Los que parecen dinero entre cuentas se revisan aparte. */
     get book() { return book ??= buildBook(data); }, get loose() { return unsorted(model, between()).length; },
     get sorting() { return sorting ??= { missing: toSort(model, s.book, between()), refine: toRefine(model, s.book), closed: data.transactions.filter(t => !t.categoryId && ['income', 'expense'].includes(t.type)).length - unsorted(model).length }; },

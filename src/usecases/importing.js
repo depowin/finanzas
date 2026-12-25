@@ -10,23 +10,31 @@ import { leftAlone } from './transfers.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), cut = (t, n) => t ? t.slice(0, n) : null;
 
+/**
+ * Fecha con la que contará una fila de la revisión. Un previsto que se paga unos días antes o después sigue contando para su mes, y un sueldo de final de mes, para el siguiente.
+ * Si su mes está cerrado, cuenta para el primero abierto.
+ */
+export function countsOn(model, { row, state, target, what, before }) {
+  const periods = [...model.periods, model.next], { date } = row, planned = state === 'expected' || (state === 'join' && target.status !== 'posted'), income = state === 'new' && !before && row.amount > 0 && !['r', 't'].includes(what[0]);
+  const wanted = planned ? target.budgetDate : income ? model.salaries.dateFor({ type: 'income', categoryId: what.slice(2) || null, description: realPayee(row) }, date) : date, own = periodOf(periods, date), p = periodOf(periods, wanted);
+  return p && p !== own && !p.closed ? budgetDateFor(date, p) : own && !own.closed ? date : budgetDateFor(date, periods.find(x => !x.closed && x.from > date));
+}
+
 /** plan: resultado de planImport. profile: { id?, version?, name, accountId, format, settings } o null. begin: cambios para que las cuentas empiecen antes. */
 export function importChanges(model, plan, { fileName = '', profile = null, begin = [] } = {}) {
-  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), periods = [...model.periods, model.next], left = new Map(), changes = [...begin];
+  const { account, statement } = plan, rows = plan.rows.filter(r => r.on && ['new', 'join', 'expected', 'pair'].includes(r.state)), batchId = newId(), left = new Map(), changes = [...begin];
   if (!rows.length) throw new AppError('No hay ningún movimiento marcado para guardar.');
   const saved = profile && { id: newId(), ...profile, settings: JSON.stringify(profile.settings) };
   if (saved && !(saved.version && model.data.importProfiles?.some(p => p.id === saved.id && p.settings === saved.settings && p.accountId === saved.accountId))) changes.push(change('ImportProfiles', saved));
   changes.push(change('ImportBatches', { id: batchId, profileId: saved?.id ?? null, fileName: cut(fileName, 200), importedAt: model.today, accepted: rows.length, rejected: plan.rows.filter(r => r.state === 'new' && !r.on).length }));
-  // Un previsto que se paga unos días antes o después sigue contando para su mes.
-  const month = (date, wanted) => { const own = periodOf(periods, date), p = wanted ? periodOf(periods, wanted) : null; return p && p !== own && !p.closed ? budgetDateFor(date, p) : own && !own.closed ? date : budgetDateFor(date, periods.find(x => !x.closed && x.from > date)); };
-  for (const { row, state, target: t, what, before } of rows) {
-    const [mode, ref] = [what[0], what.slice(2) || null], name = realPayee(row), base = { bankDate: row.date, status: 'posted', amount: row.amount, importBatchId: batchId }, category = ['c', 'r'].includes(mode) ? ref : null;
-    const fresh = { ...base, accountId: account.id, budgetDate: month(row.date), description: cut(name, 300) || 'Movimiento', merchant: cut(name, 120), notes: cut(row.text, 300) };
+  for (const r of rows) {
+    const { row, state, target: t, what, before } = r, budgetDate = countsOn(model, r), [mode, ref] = [what[0], what.slice(2) || null], name = realPayee(row), base = { bankDate: row.date, status: 'posted', amount: row.amount, importBatchId: batchId }, category = ['c', 'r'].includes(mode) ? ref : null;
+    const fresh = { ...base, accountId: account.id, budgetDate, description: cut(name, 300) || 'Movimiento', merchant: cut(name, 120), notes: cut(row.text, 300) };
     if (state === 'join') {
-      changes.push(change('Transactions', { ...t, ...base, budgetDate: t.status === 'posted' ? t.budgetDate : month(row.date, t.budgetDate), ...(t.type === 'transfer' ? {} : { categoryId: t.categoryId ?? category, merchant: t.merchant ?? cut(name, 120), notes: t.notes ?? cut(row.text, 300) }) }));
+      changes.push(change('Transactions', { ...t, ...base, budgetDate: t.status === 'posted' ? t.budgetDate : budgetDate, ...(t.type === 'transfer' ? {} : { categoryId: t.categoryId ?? category, merchant: t.merchant ?? cut(name, 120), notes: t.notes ?? cut(row.text, 300) }) }));
       const use = model.data.reserveMovements.find(m => m.kind === 'use' && m.transactionId === t.id); if (use && use.amount > Math.abs(row.amount)) changes.push(change('ReserveMovements', { ...use, amount: Math.abs(row.amount) }));
     } else if (state === 'expected') {
-      const id = newId(), budgetDate = month(row.date, t.budgetDate); changes.push(change('Transactions', { ...fresh, id, budgetDate, expectedDate: t.expectedDate, type: t.type, description: t.description, categoryId: t.categoryId ?? category, incomeRuleId: t.incomeRuleId ?? null, recurringExpenseId: t.recurringExpenseId ?? null }));
+      const id = newId(); changes.push(change('Transactions', { ...fresh, id, expectedDate: t.expectedDate, type: t.type, description: t.description, categoryId: t.categoryId ?? category, incomeRuleId: t.incomeRuleId ?? null, recurringExpenseId: t.recurringExpenseId ?? null }));
       if (t.reserveId) { const inside = left.get(t.reserveId) ?? reserveBalance(model, t.reserveId), covered = Math.min(-row.amount, inside); if (covered > 0) { left.set(t.reserveId, inside - covered); changes.push(change('ReserveMovements', { id: newId(), reserveId: t.reserveId, date: budgetDate, amount: covered, kind: 'use', source: 'period', transactionId: id })); } }
     } else if (before) changes.push(change('Transactions', { ...fresh, id: newId(), type: 'adjustment' }));
     else if (state === 'pair' || mode === 't') {

@@ -2,7 +2,7 @@
 import { html } from './html.js';
 import { icon, jar, look } from './drawings.js';
 import { spendingTree } from './categories.js';
-import { button, edit, euros, head, money, movementRow, sums, top, PERIOD } from './common.js';
+import { button, edit, euros, head, money, movementRow, salaryText, sums, top, PERIOD } from './common.js';
 import { formatMoney, moneyInput } from '../domain/money.js';
 import { addDays, formatDate } from '../domain/dates.js';
 import { reserveOutlook } from '../domain/forecast.js';
@@ -26,7 +26,7 @@ export const PLAN_VIEWS = {
       <section>${head('Pendiente este mes')}${r.due.length ? html`<ul class="rows">${r.due.map(t => movementRow(s, t))}</ul>` : empty('No queda nada pendiente este mes.')}</section>
       <section>${head('Reservas', s.canEdit && button('Crear reserva', 'reserve', {}, 'link'))}${reserves.length ? html`<ul class="rows">${reserves.map(x => { const l = look(x.name); return html`<li>${jar(66, 76, x.targetAmount ? x.now / x.targetAmount : x.now > 0 ? 0.6 : 0, l.color, l.icon)}<div><h3>${x.name}</h3><p class="dim">${outlook(x)}</p></div><div class="end">${money(x.now)}${s.canEdit && button('Mover dinero', 'reserve-move', { id: x.id, aria: `Mover dinero de ${x.name}` }, 'link')}</div></li>`; })}</ul>` : empty('Una reserva aparta dinero para algo concreto: seguros, vacaciones, el coche.')}
         ${s.canEdit && waiting.length > 0 && html`<div class="eq note-line"><p>Este mes faltan por apartar ${formatMoney(sum)}: ${waiting.map(x => x.name).join(', ')}.</p>${button(`Apartar ${formatMoney(sum)}`, 'contribute-all')}</div>`}</section>
-      <section>${head('Ingresos fijos', s.canEdit && button('Añadir', 'rule', { kind: 'income', aria: 'Añadir ingreso fijo' }, 'link'))}${data.incomeRules.length ? rules(s, 'income', data.incomeRules) : empty('Añade cada sueldo por separado, con su día de cobro.')}</section>
+      <section>${head('Ingresos fijos', s.canEdit && button('Añadir', 'rule', { kind: 'income', aria: 'Añadir ingreso fijo' }, 'link'))}${data.incomeRules.length ? rules(s, 'income', data.incomeRules) : empty('Añade cada sueldo por separado, con su día de cobro.')}<p class="dim note-line">${salaryText(s)} ${s.canEdit && button('Cambiar', 'salaries', { aria: 'Cambiar cómo cuentan los sueldos de final de mes' }, 'link')}</p></section>
       <section>${head('Gastos fijos', s.canEdit && button('Añadir', 'rule', { kind: 'expense', aria: 'Añadir gasto fijo' }, 'link'))}${data.recurringExpenses.length ? rules(s, 'expense', data.recurringExpenses) : empty('Alquiler, luz, seguros: lo que se repite cada mes, trimestre o año.')}</section>
       <section>${head('Gastos puntuales previstos', s.canEdit && button('Añadir', 'add', { kind: 'planned', aria: 'Añadir gasto previsto' }, 'link'))}${oneOff.length ? html`<ul class="rows">${oneOff.map(t => movementRow(s, t))}</ul>` : empty('Anota aquí los gastos grandes de los próximos meses para verlos en la previsión.')}</section>
       <section><h2>Usar ahorro este mes</h2><p class="dim lead">La app nunca lo hace por su cuenta. Si lo necesitáis, pasad dinero del ahorro acumulado al disponible.</p>${s.canEdit && button('Pasar ahorro al mes', 'use-savings')}${data.reserveMovements.filter(m => m.kind === 'savingsTransfer' && m.date >= model.periods[model.current].from).map(m => html`<p class="undo"><span>${formatDate(m.date)}, ${formatMoney(m.amount)}</span>${s.canEdit && button('Deshacer', 'undo-reserve', { id: m.id }, 'link')}</p>`)}</section></div></div>`;

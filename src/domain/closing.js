@@ -20,5 +20,5 @@ export async function fingerprint(closure) {
 /** Cierre guardado → el mismo formato que computePeriod, para mostrarlo sin recalcular. */
 export function fromClosure(c) {
   const d = JSON.parse(c.detail);
-  return { ...d, total: c.closingBalance, income: c.income, expense: c.expenses, adjustments: c.adjustments, kept: d.kept ?? 0, saving: c.saving, reserved: c.reserves, available: c.available, shift: d.shiftTotal, committed: 0, expected: 0, projected: c.available, due: [], ok: c.closingBalance === d.saved + c.reserves + c.available + d.shiftTotal };
+  return { ...d, total: c.closingBalance, income: c.income, expense: c.expenses, adjustments: c.adjustments, kept: d.kept ?? 0, saving: c.saving, reserved: c.reserves, available: c.available, shift: d.shiftTotal, committed: 0, expected: 0, projected: c.available, due: [], ahead: [], ok: c.closingBalance === d.saved + c.reserves + c.available + d.shiftTotal };
 }

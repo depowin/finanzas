@@ -23,4 +23,4 @@ export function toRefine(model, book) {
   return [...byRoot].flatMap(([root, items]) => grouped(items).map(g => ({ ...g, key: `${root}:${g.key}`, root, proposal: guess(asRow(g.list[0]), book, g.kind).id }))).filter(g => tree.parent(g.proposal) === g.root);
 }
 /** picked: [[grupo, categoría]] */
-export const assign = picked => picked.flatMap(([g, categoryId]) => recategorize(g.list, categoryId));
+export const assign = (model, picked) => picked.flatMap(([g, categoryId]) => recategorize(model, g.list, categoryId));

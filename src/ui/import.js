@@ -8,7 +8,8 @@ import { formatDate, shortDate } from '../domain/dates.js';
 import { planImport } from '../import/match.js';
 import { checkStatement } from '../import/statement.js';
 import { readDate, tidy } from '../import/values.js';
-import { balanceAfter, importChanges } from '../usecases/importing.js';
+import { balanceAfter, countsOn, importChanges } from '../usecases/importing.js';
+import { periodOf } from '../domain/periods.js';
 import { beginAt, modelAfter, startChoices, startingAt } from '../usecases/starting.js';
 
 const PAGE = 60, ACCEPT = '.pdf,.csv,.txt,.xlsx,application/pdf,text/csv,text/plain,text/comma-separated-values,application/csv,application/vnd.ms-excel,application/octet-stream,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -93,8 +94,11 @@ function rowChoice(s, r) {
 const dayOf = (s, iso) => { const { from, to } = s.imp.statement; return from?.slice(0, 4) === to?.slice(0, 4) ? shortDate(iso) : formatDate(iso); };
 function rowItem(s, r) {
   const { row, target: t } = r, name = s.imp.names?.get(r.n) ?? row.payee, linked = r.state === 'join' ? `Ya anotado: «${t.description}», ${shortDate(t.bankDate || t.expectedDate || t.budgetDate)}` : r.state === 'expected' ? `Previsto: «${t.description}», ${shortDate(t.expectedDate)}` : r.state === 'pair' ? `Entre cuentas: con ${s.accounts.find(a => a.id === t.accountId)?.name}, ${shortDate(t.bankDate)}` : '';
+  // Se dice cuando cuenta para un mes que no es el de su fecha. Si es porque ese está cerrado, ya lo explica el aviso.
+  const { calendar } = s.imp.model, on = ['new', 'expected'].includes(r.state) && !r.moved && countsOn(s.imp.model, r), counts = on && periodOf(calendar, on) !== periodOf(calendar, row.date) ? on : null;
   return html`<li class="imp"><label class="check"><input type="checkbox" data-on="${r.n}" ${r.on ? 'checked' : ''} ${r.problem ? 'disabled' : ''}><span class="what"><span>${name}</span><small class="dim">${dayOf(s, row.date)}${row.text ? `, ${row.text.slice(0, 90)}` : row.kind && row.kind !== row.payee ? `, ${row.kind}` : ''}</small></span></label><span class="num ${row.amount > 0 ? 'pos' : ''}">${row.amount > 0 ? '+' : ''}${formatMoney(row.amount)}</span>
     ${linked && html`<p class="linked">${linked}${t.amount !== undefined && r.state !== 'pair' && t.amount !== row.amount ? `. ${r.state === 'expected' ? 'Se preveían' : 'Se apuntó como'} ${formatMoney(Math.abs(t.amount))}` : ''}. ${button('No es el mismo', 'import-apart', { id: r.n, aria: `${name}: no es el mismo` }, 'link')}</p>`}
+    ${counts && html`<p class="linked">Cuenta para ${s.monthOf(counts)}.</p>`}
     ${r.before && html`<p class="linked">«${r.before.name}» empieza el ${formatDate(r.before.openingDate)} y su saldo ya cuenta con esto. No es ingreso ni gasto.</p>`}
     ${[r.problem, r.reason, row.doubt].filter(Boolean).map(x => html`<p class="linked neg">${x}.</p>`)}
     ${!r.settled && html`<button type="button" class="catpick" data-do="pick-what" data-id="${r.n}" aria-haspopup="dialog" aria-label="Qué es ${name}, ${formatMoney(row.amount)}: ${s.label(r.what.slice(2)) ?? 'sin elegir'}">${rowChoice(s, r)}</button>`}</li>`;

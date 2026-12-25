@@ -19,6 +19,7 @@ Los archivos y las fotos se leen en el dispositivo. No se envían ni se guardan;
 | Otro archivo la trae con hasta 3 días de diferencia, dentro de las fechas del extracto | Ya registrado |
 | Anotada a mano con el mismo importe, desde 10 días antes hasta 3 después | Se unen: queda la fecha del banco y se conservan descripción, categoría y mes |
 | Pendiente o prevista a 10 días o menos con el mismo importe | Se da por cumplida, con su reserva y en su mes |
+| Sueldo que entró a final de mes | Cuenta para el mes siguiente; la revisión lo dice en su fila (ver FINANCIAL_RULES.md) |
 | Prevista con otro importe | Solo si coincide quien cobra o, a 5 días o menos, la categoría |
 | Mismo importe con signo contrario en otra cuenta propia, a 5 días o menos y desde 10 € | Transferencia entre cuentas propias |
 | Compra o venta de valores | Transferencia con la cuenta de inversión |
@@ -56,7 +57,7 @@ Si varias subcategorías encajan por igual, propone la categoría y avisa de que
 
 - Los movimientos se juntan por nombre. Los reconocidos vienen marcados con su propuesta; los demás esperan a que alguien elija.
 - También propone la subcategoría a los que solo tienen la categoría. No propone cambiar de categoría a ninguno.
-- Nada se guarda sin pulsar «Guardar». Solo cambia la categoría: ni importes, ni fechas, ni mes.
+- Nada se guarda sin pulsar «Guardar». Solo cambia la categoría: ni importes ni fechas. La excepción es un sueldo de final de mes, que al recibir su categoría pasa a contar para el mes siguiente.
 - No aparecen los de meses cerrados ni los que ya se proponen como dinero entre cuentas propias.
 
 ## Maquetas de PDF

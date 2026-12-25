@@ -44,12 +44,15 @@ export function computePeriod(data, period, today) {
   const savingsTransfer = sum(reserveMovements.filter(m => m.kind === 'savingsTransfer' && inside(m.date)), m => m.amount);
 
   // Lo pendiente solo compromete el periodo actual, atrasos incluidos. Un periodo terminado pasa sus pendientes al siguiente.
-  let due = [];
+  // ahead: ingresos que llegarán al banco en este periodo pero son del siguiente, como el sueldo de final de mes. No cuentan en lo previsto.
+  let due = [], ahead = [];
   if (isCurrent) {
     const left = new Map(reserveRows.map(r => [r.id, r.now]));
     const open = transactions.filter(t => t.status !== 'posted' && t.type !== 'transfer' && t.budgetDate <= to).map(t => ({ ...t, covered: useOf.get(t.id) || 0 }));
     for (const m of uses) if (byId.get(m.transactionId).status !== 'posted') left.set(m.reserveId, (left.get(m.reserveId) || 0) - m.amount);
-    const virtual = occurrences(data, '0000-01-01', to).map(o => { const covered = o.reserveId ? Math.max(0, Math.min(-o.amount, left.get(o.reserveId) || 0)) : 0; if (covered) left.set(o.reserveId, left.get(o.reserveId) - covered); return { ...o, covered }; });
+    const coming = occurrences(data, '0000-01-01', to), next = t => t.type !== 'expense' && t.budgetDate > to && when(t) <= to;
+    ahead = [...transactions.filter(t => t.status !== 'posted' && t.type !== 'transfer' && next(t)), ...coming.filter(next)].sort((a, b) => when(a).localeCompare(when(b)));
+    const virtual = coming.filter(o => o.budgetDate <= to).map(o => { const covered = o.reserveId ? Math.max(0, Math.min(-o.amount, left.get(o.reserveId) || 0)) : 0; if (covered) left.set(o.reserveId, left.get(o.reserveId) - covered); return { ...o, covered }; });
     due = [...open, ...virtual].sort((a, b) => when(a).localeCompare(when(b)));
   }
   const committed = sum(due.filter(t => t.type === 'expense'), t => -t.amount - t.covered), expected = sum(due.filter(t => t.type !== 'expense'), t => t.amount);
@@ -64,6 +67,6 @@ export function computePeriod(data, period, today) {
   const budgets = [...limits.values()].map(b => { const spent = spentIn(b.categoryId), wait = waitIn(b.categoryId); return { categoryId: b.categoryId, limit: b.amount, spent, wait, left: b.amount - spent - wait, ...(limits.has(tree.parent(b.categoryId)) ? { inside: true } : {}) }; });
   const spending = [...new Set(now.filter(t => t.type === 'expense').map(t => t.categoryId))].map(categoryId => ({ categoryId, amount: -sum(now.filter(t => t.type === 'expense' && t.categoryId === categoryId), t => t.amount) })).sort((a, b) => b.amount - a.amount);
 
-  return { date, accounts, total, transit, illiquid: sum(accounts.filter(a => !a.liquid), a => a.balance), income, expense, adjustments, kept, saving: income - expense, reserves: reserveRows, reservesOpen, reserved, resFromPeriod, resFromSavings, resUsed, savingsTransfer, due, committed, expected, openingSavings, saved, available, projected: available + expected, shift, budgets, spending,
+  return { date, accounts, total, transit, illiquid: sum(accounts.filter(a => !a.liquid), a => a.balance), income, expense, adjustments, kept, saving: income - expense, reserves: reserveRows, reservesOpen, reserved, resFromPeriod, resFromSavings, resUsed, savingsTransfer, due, ahead, committed, expected, openingSavings, saved, available, projected: available + expected, shift, budgets, spending,
     ok: total === saved + reserved + committed + available + shift };
 }

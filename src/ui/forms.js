@@ -7,7 +7,7 @@ import { button, money, movementRow, PERIOD, sums } from './common.js';
 import { icon, jar } from './drawings.js';
 import { canListen } from './voice.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
-import { formatDate, shortDate } from '../domain/dates.js';
+import { addDays, formatDate, shortDate } from '../domain/dates.js';
 import { periodOf } from '../domain/periods.js';
 import { snapshot } from '../domain/closing.js';
 import { AppError } from '../data/errors.js';
@@ -20,6 +20,8 @@ import { addSubs, recategorize, saveCategory, twins, usualSubs } from '../usecas
 import { loadBudgetList, mergeList, readBudgetList, rootLimit } from '../usecases/budget-list.js';
 import { nextToClose, reopenPeriod } from '../usecases/closing.js';
 import { saveCategoryRule } from '../usecases/importing.js';
+import { addFirstSalary, firstSalary, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
+import { modelAfter } from '../usecases/starting.js';
 
 export const ACCOUNT_TYPES = { bank: 'Cuenta bancaria', savings: 'Cuenta de ahorro', cash: 'Efectivo', investment: 'Inversión', other: 'Otra posición' };
 const options = (list, value) => list.map(([k, t]) => html`<option value="${k}" ${k === (value ?? '') ? 'selected' : ''}>${t}</option>`);
@@ -36,7 +38,11 @@ const active = s => s.accounts.filter(a => a.status === 'active');
 /** Cuenta propuesta: la última usada o la primera bancaria. */
 const usual = s => active(s).find(a => a.id === s.lastAccount)?.id ?? active(s).find(a => a.type === 'bank')?.id ?? active(s)[0]?.id;
 const keep = (s, id) => s.accounts.filter(a => a.status === 'active' || a.id === id);
-export const periodChoices = (s, date) => { const { model } = s, own = periodOf([...model.periods, model.next], date), open = [...model.periods.filter(p => !p.closed), model.next].filter(p => p !== own); const near = open.sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(date)) - Math.abs(Date.parse(b.from) - Date.parse(date))).slice(0, 3).sort((a, b) => a.from.localeCompare(b.from)); return [['', own ? `${own.name} ${own.label}, el de su fecha` : 'El de su fecha'], ...near.map(p => [p.from, `${p.name} ${p.label}`])]; };
+export const periodChoices = (s, date, also = '') => { const { model } = s, own = periodOf(model.calendar, date), open = [...model.periods.filter(p => !p.closed), model.next].filter(p => p !== own); const near = open.sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(date)) - Math.abs(Date.parse(b.from) - Date.parse(date))).slice(0, 3); if (also && !near.some(p => p.from === also)) near.push(periodOf(model.calendar, also)); near.sort((a, b) => a.from.localeCompare(b.from)); return [['', own ? `${own.name} ${own.label}, el de su fecha` : 'El de su fecha'], ...near.map(p => [p.from, `${p.name} ${p.label}`])]; };
+/** Mes para el que cuenta por sí solo lo que hay en el formulario: el siguiente si es un sueldo de final de mes; si no, vacío, el de su fecha. */
+export function ownPeriod(s, now) { const date = now.get('date'), type = now.get('type'); if (!date || !type) return ''; const counts = s.model.salaries.dateFor({ type, categoryId: now.get('categoryId') || null, description: text(now, 'description') }, date); return counts === date ? '' : counts; }
+/** Lo que se dice bajo la categoría cuando el mes no es el de la fecha. */
+export const periodHint = (s, now) => { const auto = ownPeriod(s, now), chosen = now.get('period'), at = chosen || now.get('date'); return (auto || chosen) && `${auto && chosen === auto ? 'Es un sueldo de final de mes: cuenta' : 'Contará'} para ${PERIOD(periodOf(s.model.calendar, at))}.`; };
 const roots = (s, kind) => s.tree.list(kind).filter(c => s.tree.isRoot(c));
 /** Cambia las opciones de un desplegable y conserva la elegida si sigue estando. */
 export const fill = (select, list) => { const old = select.value; render(select, options(list, list.some(([k]) => k === old) ? old : list[0][0])); };
@@ -72,8 +78,7 @@ export const FORMS = {
   movement: {
     open(s, { t = null, virtual = false, planned = false, batch = '' }) {
       const pair = t?.transferId ? s.model.data.transactions.filter(x => x.transferId === t.transferId) : [], from = pair.find(x => x.amount < 0)?.accountId ?? t?.accountId, to = pair.find(x => x.amount > 0)?.accountId;
-      const type = t?.type ?? 'expense', date = virtual ? (t.expectedDate < s.model.today ? t.expectedDate : s.model.today) : t?.bankDate ?? t?.expectedDate ?? s.model.today, refund = type === 'expense' && t?.amount > 0, own = periodOf([...s.model.periods, s.model.next], date), counted = t && !virtual && periodOf([...s.model.periods, s.model.next], t.budgetDate), elsewhere = virtual ? periodOf([...s.model.periods, s.model.next], t.budgetDate) : counted, shift = elsewhere && elsewhere !== own ? elsewhere.from : '';
-      const choices = periodChoices(s, date); if (shift && !choices.some(([k]) => k === shift)) choices.push([shift, `${elsewhere.name} ${elsewhere.label}`]);
+      const type = t?.type ?? 'expense', date = virtual ? (t.expectedDate < s.model.today ? t.expectedDate : s.model.today) : t?.bankDate ?? t?.expectedDate ?? s.model.today, refund = type === 'expense' && t?.amount > 0, own = periodOf(s.model.calendar, date), elsewhere = t && periodOf(s.model.calendar, t.budgetDate), shift = elsewhere && elsewhere !== own ? elsewhere.from : '', byItself = t && shift === (s.model.salaries.dateFor(t, date) === date ? '' : s.model.salaries.dateFor(t, date)), choices = periodChoices(s, date, shift);
       const others = t && !virtual ? twins(s.model, t).length : 0, reserves = s.model.data.reserves.filter(r => r.status === 'active' || r.id === s.uses.get(t?.id)).map(r => [r.id, `${r.name}, ${formatMoney(reserveBalance(s.model, r.id, t?.id))}`]), fixed = type === 'adjustment', turn = t && !virtual && ['income', 'expense'].includes(type) && active(s).some(a => a.id !== t.accountId), only = turn && html`data-for="expense income"`, split = t && !virtual && s.canSplit(t), group = pair.length ? pair : [t];
       return form(virtual ? t.description : t ? 'Editar movimiento' : planned ? 'Añadir gasto previsto' : 'Añadir movimiento', html`${!t && !planned && html`${batch && html`<p class="dim">${batch}</p>`}<div class="scan">${canListen && html`<button type="button" class="btn" data-do="dictate" aria-pressed="false">${icon('voz')}<span>Dictar</span></button>`}<label class="btn file">${icon('scan')}<span>Escanear</span><input type="file" accept="image/*" capture="environment" data-scan="1" aria-label="Escanear un recibo con la cámara"></label><label class="btn file">${icon('archivo')}<span>Foto o PDF</span><input type="file" accept="image/*,application/pdf" data-scan="1" aria-label="Elegir la foto o el PDF de un recibo"></label><p role="status" id="scan-state"></p></div>`}${virtual && html`<p class="dim">Previsto para el ${formatDate(t.expectedDate)}. Ajusta el importe y la fecha a lo que diga el banco.</p>`}
         ${split && html`${fixed && html`<p class="dim">Pasó a otra cuenta vuestra antes de que esa cuenta empezara en la app. No cuenta como ingreso ni como gasto.</p>`}${bothSides(s, group, t)}<p>${button(fixed ? `Contarlo como ${t.amount < 0 ? 'gasto' : 'ingreso'}` : 'Separar: no es el mismo dinero', 'split-transfer', { id: t.id }, 'link')}</p>`}
@@ -82,10 +87,11 @@ export const FORMS = {
         ${turn && otherSide(s, t)}
         ${field('Descripción', 'description', html`maxlength="120" value="${t?.description ?? ''}"`)}
         ${categoryField(s, t?.categoryId, { only: 'expense income' })}
+        <p class="dim full" id="period-hint" role="status" hidden></p>
         ${others > 0 && html`<label class="check" data-twins="${t.categoryId ?? ''}" hidden><input type="checkbox" name="twins" ${t.categoryId ? '' : 'checked'}> ${t.categoryId ? 'Cambiar' : 'Ponerla'} también ${others === 1 ? 'el otro movimiento' : `los otros ${others} movimientos`} de «${t.merchant || t.description}»</label>`}
         <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId">${options(named(keep(s, from)), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(named(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
         ${check('posted', 'Ya está hecho en el banco', virtual || (!planned && (!t || t.status === 'posted')), only)}
-        <details ${only} ${t && !virtual && (t.notes || t.merchant || shift || refund || s.uses.has(t.id)) || shift || (virtual && t.reserveId) ? 'open' : ''}><summary>Más opciones</summary><div class="more">
+        <details ${only} ${t && !virtual && (t.notes || t.merchant || refund || s.uses.has(t.id)) || (shift && !byItself) || (virtual && t.reserveId) ? 'open' : ''}><summary>Más opciones</summary><div class="more">
           <label>Cuenta para<select name="period">${options(choices, shift)}</select></label>
           ${reserves.length > 0 && html`<label data-for="expense">Pagar con una reserva<select name="reserveId">${options([['', 'No'], ...reserves], virtual ? (t.reserveId && reserveBalance(s.model, t.reserveId) > 0 ? t.reserveId : '') : s.uses.get(t?.id))}</select></label>`}
           <label data-for="expense">Comercio<input name="merchant" maxlength="120" value="${t?.merchant ?? ''}"></label>
@@ -103,9 +109,11 @@ export const FORMS = {
         const [mode, id] = String(f.get('other') ?? '').split(':'), t = { ...before, description: text(f, 'description') || before.description }; if (!id) throw new AppError('Elige la otra cuenta.', { at: 'other' });
         return { changes: mode === 'm' ? joinPair(s.model, t, s.model.data.transactions.find(x => x.id === id)) : moveBetween(s.model, t, id), message: 'Ya no cuenta como ingreso ni gasto', pour: true };
       }
-      const date = f.get('date'), chosen = [...s.model.periods, s.model.next].find(p => p.from === f.get('period')), category = s.category(['income', 'expense'].includes(type) ? f.get('categoryId') : null);
+      const date = f.get('date'), chosen = f.get('period') ? periodOf(s.model.calendar, f.get('period')) : null, category = s.category(['income', 'expense'].includes(type) ? f.get('categoryId') : null);
       const input = { id: d.id, type, amount: cents(f, 'amount'), refund: f.has('refund') && type === 'expense', accountId: f.get('accountId'), toAccountId: f.get('toAccountId'), date, posted: f.has('posted'), budgetDate: chosen ? budgetDateFor(date, chosen) : date, description: text(f, 'description') || text(f, 'merchant') || category?.name || { expense: 'Gasto', income: 'Ingreso', transfer: '' }[type], categoryId: category?.id ?? null, merchant: type === 'expense' ? text(f, 'merchant') : '', notes: text(f, 'notes'), reserveId: f.get('reserveId'), incomeRuleId: d.rule?.incomeRuleId, recurringExpenseId: d.rule?.recurringExpenseId, expectedDate: d.rule?.expectedDate };
-      const old = d.id && s.find(d.id), same = f.has('twins') && old && old.type === type && old.categoryId !== (category?.id ?? null) ? twins(s.model, old) : [], changes = [...saveMovement(s.model, input), ...recategorize(same, category?.id ?? null)];
+      const old = d.id && s.find(d.id), same = f.has('twins') && old && old.type === type && old.categoryId !== (category?.id ?? null) ? twins(s.model, old) : [], changes = [...saveMovement(s.model, input), ...recategorize(s.model, same, category?.id ?? null)];
+      // Un sueldo de final de mes que se deja a propósito en su mes no se vuelve a proponer para el siguiente.
+      if (!chosen && ownPeriod(s, f) && !(old && old.budgetDate === date)) changes.push(...keepInMonth(s.model, changes[0].record.id));
       return { changes, message: same.length ? `Movimiento guardado y categoría cambiada en ${same.length} más` : 'Movimiento guardado', pour: true, account: input.accountId };
     }
   },
@@ -144,7 +152,7 @@ export const FORMS = {
   rule: {
     open(s, { kind, rule: r }) {
       const income = kind === 'income', next = r ? nextDate(s.model, kind, r) ?? s.model.today : s.model.today, reserves = s.model.data.reserves.filter(x => x.status === 'active' || x.id === r?.reserveId);
-      return form(r ? `Editar ${income ? 'ingreso' : 'gasto'} fijo` : income ? 'Añadir ingreso fijo' : 'Añadir gasto fijo', html`${field('Concepto', 'name', html`maxlength="80" required placeholder="${income ? 'Sueldo' : 'Alquiler'}" value="${r?.name ?? ''}"`)}<div class="pair">${amountField('Importe (€)', 'amount', r?.amount)}${select('Se repite', 'frequency', Object.entries(FREQUENCY), r?.frequency ?? 'monthly')}</div><div class="pair">${field(income ? 'Próximo cobro' : 'Próximo pago', 'next', html`type="date" required value="${next}"`)}${field('Última fecha (opcional)', 'endDate', html`type="date" value="${r?.endDate ?? ''}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, r?.accountId)), r?.accountId ?? usual(s))}${categoryField(s, r ? r.categoryId : income ? roots(s, kind).find(c => c.name === 'Sueldo')?.id : null)}${income ? select('Persona', 'userId', [['', 'De la familia'], ...named(s.users)], r?.userId) : reserves.length > 0 && select('Se paga con la reserva', 'reserveId', [['', 'Ninguna'], ...named(reserves)], r?.reserveId)}<p class="dim">Cambiar el importe afecta a lo que está por venir. Lo ya anotado no cambia.</p>`, 'Guardar', r && button('Dejar de repetir', 'end-rule', { id: r.id, kind }, 'btn neg'));
+      return form(r ? `Editar ${income ? 'ingreso' : 'gasto'} fijo` : income ? 'Añadir ingreso fijo' : 'Añadir gasto fijo', html`${field('Concepto', 'name', html`maxlength="80" required placeholder="${income ? 'Sueldo' : 'Alquiler'}" value="${r?.name ?? ''}"`)}<div class="pair">${amountField('Importe (€)', 'amount', r?.amount)}${select('Se repite', 'frequency', Object.entries(FREQUENCY), r?.frequency ?? 'monthly')}</div><div class="pair">${field(income ? 'Próximo cobro' : 'Próximo pago', 'next', html`type="date" required value="${next}"`)}${field('Última fecha (opcional)', 'endDate', html`type="date" value="${r?.endDate ?? ''}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, r?.accountId)), r?.accountId ?? usual(s))}${categoryField(s, r ? r.categoryId : income ? roots(s, kind).find(c => c.name === 'Sueldo')?.id : null)}${income && html`<p class="dim full" id="rule-hint" role="status"></p>`}${income ? select('Persona', 'userId', [['', 'De la familia'], ...named(s.users)], r?.userId) : reserves.length > 0 && select('Se paga con la reserva', 'reserveId', [['', 'Ninguna'], ...named(reserves)], r?.reserveId)}<p class="dim">Cambiar el importe afecta a lo que está por venir. Lo ya anotado no cambia.</p>`, 'Guardar', r && button('Dejar de repetir', 'end-rule', { id: r.id, kind }, 'btn neg'));
     },
     pick: (s, f, { kind }) => ({ kind, title: text(f, 'name') || 'Elige una categoría', row: text(f, 'name') && { payee: text(f, 'name'), text: '', kind: '', amount: kind === 'income' ? 1 : -1 } }),
     draft: (s, { kind, rule: r }) => ({ kind, ...(r ? { id: r.id, version: r.version } : { id: newId() }) }),
@@ -237,6 +245,35 @@ export const FORMS = {
     open: s => form('Cómo contáis los meses', html`${select('Tipo de periodo', 'type', [['calendarMonth', 'Mes natural'], ['customCycle', 'Ciclo que empieza otro día'], ['manual', 'Periodos con fechas a mano']], s.config.periodType)}<label data-for="customCycle">Empieza el día (1 a 28)<input name="startDay" type="number" min="1" max="28" value="${s.config.cycleStartDay ?? 28}"></label><p class="dim">Los meses ya cerrados no cambian. El primer periodo nuevo empieza al día siguiente del último cierre.</p>`), draft: () => ({}),
     save: (s, f) => ({ changes: savePeriodType(s.configRows, { type: f.get('type'), startDay: +f.get('startDay') }), message: 'Periodo guardado' })
   },
+  /** La regla: qué ingresos son sueldos y desde cuándo se considera final de mes. */
+  salaries: {
+    open(s) {
+      const { salaries } = s.model, list = s.tree.list('income'), on = salaries.days > 0;
+      return form('Sueldos de final de mes', html`${check('on', 'Cuentan para el mes siguiente', on)}<label>Cuántos días antes de acabar el mes<input name="days" type="number" inputmode="numeric" min="1" max="20" required value="${usualDays(s.model)}"></label><p class="dim full" id="salary-hint" role="status"></p>
+        <fieldset class="boxes"><legend>Qué ingresos son sueldos</legend>${list.map(c => html`<label class="check"><input type="checkbox" name="salary" value="${c.id}" ${salaries.ids.has(c.id) ? 'checked' : ''}> ${s.label(c.id)}</label>`)}</fieldset><p class="dim">La fecha del banco y los saldos no cambian. Los demás ingresos cuentan para el mes en que entran.</p>`);
+    },
+    draft: () => ({}),
+    save(s, f) { const picked = f.getAll('salary'); return { changes: saveSalaryRule(s.model, { days: f.has('on') ? Number(f.get('days')) : 0, categories: picked.filter(id => !picked.includes(s.tree.parent(id))) }), message: f.has('on') ? 'Los sueldos de final de mes cuentan para el siguiente' : 'Cada sueldo cuenta para el mes en que entra', pour: true }; }
+  },
+  /** Sueldos ya guardados que todavía cuentan para el mes en que entraron. Nada cambia hasta guardar. */
+  'salary-moves': {
+    open(s) {
+      const { list, closed } = strays(s.model), shut = closed > 0 && html`<p class="note-line">${closed === 1 ? 'Hay otro en un mes cerrado' : `Hay otros ${closed} en meses cerrados`}. Para pasar${closed === 1 ? 'lo' : 'los'}, reabre antes el mes en Informes.</p>`;
+      if (!list.length) return html`<h2 id="dlg-t">Sueldos de final de mes</h2><p>Todos cuentan ya para el mes que les toca.</p>${shut}<div class="acts">${button('Cerrar', 'close')}</div>`;
+      return form('Sueldos de final de mes', html`<p>Estos sueldos ya guardados entraron a final de mes. Los que marques pasan a contar para el mes siguiente. La fecha del banco y los saldos no cambian.</p><ul class="rows">${list.map(({ t, from, to }) => html`<li class="imp"><label class="check"><input type="checkbox" name="salary" value="${t.id}" checked><span class="what"><span>${t.description}</span><small class="dim">${t.bankDate ? 'Entró' : 'Previsto'} el ${formatDate(t.bankDate || t.expectedDate)}. Pasa de ${from.name.toLowerCase()} a ${PERIOD(to)}</small></span></label>${money(t.amount)}</li>`)}</ul><p class="effect" role="status" id="salary-effect"></p>${shut}<p class="dim">Los que dejes sin marcar se quedan en su mes y no se volverán a proponer.</p>`, 'Guardar', list.length > 3 && button('Marcar todos', 'pick-all'));
+    },
+    draft: s => ({ ids: strays(s.model).list.map(x => x.t.id) }),
+    save(s, f, { ids }) { const chosen = new Set(f.getAll('salary')), n = chosen.size; return { changes: settleStrays(s.model, ids, chosen), message: !n ? 'Se quedan en su mes' : n === 1 ? '1 sueldo pasado al mes siguiente' : `${n} sueldos pasados al mes siguiente`, pour: true }; }
+  },
+  /** El sueldo con el que empezó el primer mes está dentro del saldo inicial: se saca de ahí para que cuente como ingreso. */
+  'first-salary': {
+    open(s) {
+      const x = firstSalary(s.model); if (!x) return html`<h2 id="dlg-t">Sueldo del primer mes</h2><p>Ya está anotado.</p><div class="acts">${button('Cerrar', 'close')}</div>`;
+      return form(`Sueldo de ${PERIOD(x.period)}`, html`<p>${x.period.name} se empieza con el sueldo que entró a finales del mes anterior. Ahora está dentro del saldo inicial de la cuenta, así que no figura como ingreso.</p>${field('Descripción', 'description', html`maxlength="120" required value="${x.name}"`)}<div class="pair">${amountField('Importe (€)', 'amount', null)}${field('Día en que entró', 'date', html`type="date" required min="${x.from}" max="${addDays(x.period.from, 4)}" value="${x.date}"`)}</div>${select('Cuenta', 'accountId', named(keep(s, x.accountId)), x.accountId)}<p class="effect" role="status" id="first-effect"></p>`, 'Guardar', button('No hace falta', 'no-first-salary'));
+    },
+    draft: s => ({ categoryId: firstSalary(s.model)?.categoryId ?? null }),
+    save: (s, f, d) => ({ changes: addFirstSalary(s.model, { ...d, amount: cents(f, 'amount'), date: f.get('date'), accountId: f.get('accountId'), description: text(f, 'description') }), message: 'Sueldo anotado', pour: true })
+  },
   period: {
     open: (s, { period: p }) => form(p ? 'Editar periodo' : 'Añadir periodo', html`${field('Nombre', 'name', html`maxlength="80" required value="${p?.name ?? ''}"`)}<div class="pair">${field('Primer día', 'startDate', html`type="date" required value="${p?.startDate ?? s.model.next.from}"`)}${field('Último día', 'endDate', html`type="date" required value="${p?.endDate ?? s.model.next.to}"`)}</div>`, 'Guardar', p && button('Borrar', 'delete-period', { id: p.id }, 'btn neg')),
     draft: (s, { period: p }) => p ? { id: p.id, version: p.version } : { id: newId() },
@@ -244,8 +281,8 @@ export const FORMS = {
   },
   'close-period': {
     open(s) {
-      const i = nextToClose(s.model), p = s.model.periods[i], r = s.model.live(i), c = snapshot(r, i ? s.model.live(i - 1) : null), left = s.model.data.transactions.filter(t => t.status !== 'posted' && t.type !== 'transfer' && t.budgetDate <= p.to).length;
-      return form(`Cerrar ${PERIOD(p)}`, html`<p>Se guardará esta foto del mes. Después no se podrán cambiar sus movimientos sin reabrirlo.</p>${sums([['Saldo inicial', c.openingBalance], ['Ingresos reales', c.income], ['Gastos reales', -c.expenses], ...(c.adjustments ? [['Ajustes', c.adjustments]] : []), ...(c.shift ? [['Cobros y pagos de otro mes', c.shift]] : []), ['Saldo final', c.closingBalance, 1], ['En reservas', c.reserves], ['Pasa al ahorro', c.available]])}${left > 0 && html`<p class="dim">${left === 1 ? 'Queda 1 movimiento pendiente, que seguirá en el mes actual.' : `Quedan ${left} movimientos pendientes, que seguirán en el mes actual.`}</p>`}`, 'Cerrar mes');
+      const i = nextToClose(s.model), p = s.model.periods[i], r = s.model.live(i), c = snapshot(r, i ? s.model.live(i - 1) : null), left = s.model.data.transactions.filter(t => t.status !== 'posted' && t.type !== 'transfer' && t.budgetDate <= p.to).length, late = strays(s.model).list.filter(x => x.from === p).length;
+      return form(`Cerrar ${PERIOD(p)}`, html`<p>Se guardará esta foto del mes. Después no se podrán cambiar sus movimientos sin reabrirlo.</p>${sums([['Saldo inicial', c.openingBalance], ['Ingresos reales', c.income], ['Gastos reales', -c.expenses], ...(c.adjustments ? [['Ajustes', c.adjustments]] : []), ...(c.shift ? [['Cobros y pagos de otro mes', c.shift]] : []), ['Saldo final', c.closingBalance, 1], ['En reservas', c.reserves], ['Pasa al ahorro', c.available]])}${left > 0 && html`<p class="dim">${left === 1 ? 'Queda 1 movimiento pendiente, que seguirá en el mes actual.' : `Quedan ${left} movimientos pendientes, que seguirán en el mes actual.`}</p>`}${late > 0 && html`<div class="why"><p>${late === 1 ? 'Un sueldo de final de mes cuenta' : `${late} sueldos de final de mes cuentan`} todavía para ${p.name.toLowerCase()}. Después de cerrar no se ${late === 1 ? 'podrá' : 'podrán'} pasar al siguiente.</p>${button('Revisar', 'salary-moves')}</div>`}`, 'Cerrar mes');
     }, draft: s => ({ index: nextToClose(s.model) }), save: (s, f, d) => ({ close: d.index, message: 'Mes cerrado' })
   },
   reopen: {
@@ -253,3 +290,17 @@ export const FORMS = {
     draft: (s, { index }) => ({ index }), save: (s, f, d) => ({ changes: reopenPeriod(s.model, d.index, text(f, 'reason')), message: 'Mes reabierto' })
   }
 };
+
+const free = m => formatMoney(m.result(m.current).available), passes = (s, changes) => { const now = free(s.model), then = free(modelAfter(s.model, changes)); return now === then ? `«Disponible hoy» sigue en ${now}.` : `«Disponible hoy» pasará de ${now} a ${then}.`; };
+/** Textos que dependen de lo que se va eligiendo en los formularios de sueldos: { id del elemento: texto }. */
+export function salaryHints(s, name, now, draft) {
+  const { salaries, periods, current } = s.model, p = periods[current];
+  if (name === 'rule') { const date = now.get('next'), to = date && salaries.dateFor({ type: 'income', categoryId: now.get('categoryId') || null, description: text(now, 'name') }, date); return { 'rule-hint': to && to !== date ? `Entra a final de mes, así que cuenta para ${PERIOD(periodOf(s.model.calendar, to))}. Igual con los siguientes.` : '' }; }
+  if (name === 'salaries') { const days = Number(now.get('days')); return { 'salary-hint': !now.has('on') ? 'Ahora cada sueldo contará para el mes en que entra.' : days >= 1 && days <= 20 ? `En ${p.name.toLowerCase()}, los que entren desde el ${formatDate(addDays(p.to, 1 - days))}. Si uno llega ya en el mes nuevo, cuenta para ese mismo mes.` : '' }; }
+  if (name === 'salary-moves' && draft.ids?.length) return { 'salary-effect': passes(s, settleStrays(s.model, draft.ids, new Set(now.getAll('salary')))) };
+  if (name === 'first-salary' && now.has('amount')) {
+    const amount = parseMoney(text(now, 'amount')); if (!(amount > 0) || !now.get('date')) return { 'first-effect': 'Los saldos de hoy no cambian: el importe se resta del saldo inicial.' };
+    try { return { 'first-effect': `${passes(s, addFirstSalary(s.model, { ...draft, amount, date: now.get('date'), accountId: now.get('accountId'), description: 'Sueldo' }))} El saldo de hoy de la cuenta no cambia.` }; } catch (e) { return { 'first-effect': e.message }; }
+  }
+  return {};
+}

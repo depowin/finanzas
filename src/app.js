@@ -11,6 +11,7 @@ import { deleteMovement, skipOccurrence } from './usecases/movements.js';
 import { splitTransfer } from './usecases/transfers.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
+import { noFirstSalary } from './usecases/salaries.js';
 import { deleteCategory, joinCategories, removal, sameName, saveCategory } from './usecases/categories.js';
 import { $, html, render } from './ui/html.js';
 import { button } from './ui/common.js';
@@ -20,7 +21,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { FORMS, fill, movementText, otherHint, periodChoices, reviewTotals } from './ui/forms.js';
+import { FORMS, fill, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, salaryHints } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
 import { findGroup, freshSorting, groupOptions, pickedGroups } from './ui/sorting.js';
 import { assign } from './usecases/sorting.js';
@@ -152,10 +153,11 @@ const ACTIONS = {
   'sort-pick': async b => { const key = b.dataset.id, id = await pickFor(groupOptions(s, findGroup(s, key))); if (id === undefined) return; const { picks, off } = memory.sort; if (id) { picks.set(key, id); off.delete(key); } else { picks.delete(key); off.add(key); } resort(`[data-do=sort-pick][data-id="${CSS.escape(key)}"]`); },
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
-  'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); },
+  'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(s.model, pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
+  salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm('first-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
   'period-type': () => openForm('period-type', {}), period: b => openForm('period', { period: state.data.get('FinancialPeriods', b.dataset.id) }), 'delete-period': b => erase('FinancialPeriods', b.dataset.id, 'Periodo borrado'),
   'close-period': () => openForm('close-period', {}), reopen: b => openForm('reopen', { index: +b.dataset.id }),
   'category-rule': b => openForm('category-rule', { rule: state.data.get('CategoryRules', b.dataset.id) }),
@@ -176,7 +178,7 @@ const ACTIONS = {
 async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) await receive(); }
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
-function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
+function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
 /** Abre el selector de categorías. Las que se crean ahí se guardan en el momento, para poder elegirlas. */
 const pickFor = (options, value = options.value) => pickCategory(() => s, { ...options, value, create: async ({ name, kind, parentId }) => {
   const record = { id: newId(), name, kind, parentId }; if (stale) { await withSession(() => state.data.load()); stale = false; keepScroll(); } const same = sameName(s.model, record); if (same) return same.id;
@@ -194,6 +196,12 @@ function fit() { const f = $('#form'); if (!f) return; const now = new FormData(
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('categoryId') || '') === twins.dataset.twins;
   const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
+  if (form.name === 'movement' && f.elements.period && now.get('date')) {
+    // Un sueldo de final de mes pasa solo al mes siguiente, salvo que la persona haya elegido otro.
+    const auto = ownPeriod(s, now), month = f.elements.period; if (!form.fixed && month.value !== auto) { fill(month, periodChoices(s, now.get('date'), auto)); month.value = auto; now.set('period', auto); }
+    const said = periodHint(s, now), line = $('#period-hint', f); line.textContent = said; line.hidden = !said;
+  }
+  for (const [id, said] of Object.entries(salaryHints(s, form.name, now, form.draft))) { const line = $(`#${id}`, f); if (line) { line.textContent = said; line.hidden = !said; } }
 }
 /** Resumen de cada categoría de la lista que se está revisando: qué pasará con ella y su límite. */
 function showTotals(fields, f) {
@@ -253,7 +261,7 @@ async function dictate(b) {
 /** Escribe en el formulario lo leído de un recibo o de lo dicho. Lo que falta se queda como estaba. */
 function fillIn(f, { kind = 'expense', amount, date, description, merchant }) {
   const set = (name, value) => { f.elements[name].value = value; }, type = $(`[name=type][value=${kind}]`, f); if (!type.checked) { type.checked = true; form.chosen = false; setCategory(s, f, null); fit(); }
-  if (amount) set('amount', moneyInput(amount)); if (date) { set('date', date); fill(f.elements.period, periodChoices(s, date)); f.elements.posted.checked = date <= s.model.today; } if (description) { set('description', description); set('merchant', merchant ?? ''); propose(); }
+  if (amount) set('amount', moneyInput(amount)); if (date) { set('date', date); fill(f.elements.period, periodChoices(s, date)); f.elements.posted.checked = date <= s.model.today; } if (description) { set('description', description); set('merchant', merchant ?? ''); propose(); } fit();
 }
 const twinOf = ({ kind = 'expense', amount, date }) => { const t = amount && kind === 'expense' && s.model.data.transactions.find(x => x.amount === -amount && (x.bankDate || x.expectedDate) === (date ?? s.model.today)); return t ? `Ojo: ya hay un gasto igual ese día, «${t.description}».` : ''; };
 /** Rellena el formulario abierto con lo leído del recibo. Lo dudoso se dice, pero no se escribe por la persona. */
@@ -295,7 +303,7 @@ document.addEventListener('click', async e => {
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (['first-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
 document.addEventListener('toggle', e => { const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {
@@ -319,8 +327,9 @@ document.addEventListener('change', e => {
   if (t.name === 'type' && t.value !== 'transfer' && f.elements.categoryId && s.category(f.elements.categoryId.value)?.kind !== t.value) { form.chosen = false; setCategory(s, f, null); propose(); }
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
   const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
-  fit(); if (form.name !== 'movement') return;
-  if (t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
+  if (form.name === 'movement' && t.name === 'period') form.fixed = t.value !== ownPeriod(s, new FormData(f));
+  if (form.name === 'movement' && t.name === 'date' && t.value) { fill(f.elements.period, periodChoices(s, t.value)); if (t.value > s.model.today) f.elements.posted.checked = false; }
+  fit();
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const fields = new FormData(e.target);

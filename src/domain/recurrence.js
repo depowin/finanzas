@@ -13,9 +13,9 @@ export function dates({ anchor, frequency, day, endDate }, from, to) {
   }
   return out;
 }
-/** Ocurrencias entre dos fechas que aún no tienen movimiento ni se han omitido. Los importes llevan signo. */
-export function occurrences({ incomeRules, recurringExpenses, transactions, skipped = [] }, from, to) {
+/** Ocurrencias entre dos fechas que aún no tienen movimiento ni se han omitido. Los importes llevan signo. Un sueldo de final de mes cuenta para el mes siguiente (salaries.js). */
+export function occurrences({ incomeRules, recurringExpenses, transactions, skipped = [], salaries = null }, from, to) {
   const done = new Set([...transactions, ...skipped].filter(t => t.expectedDate && (t.incomeRuleId || t.recurringExpenseId)).map(t => `${t.incomeRuleId || t.recurringExpenseId} ${t.expectedDate}`));
-  const expand = (rule, anchor, kind, sign) => dates({ ...rule, anchor }, from, to).filter(d => !done.has(`${rule.id} ${d}`)).map(d => ({ id: `${rule.id}:${d}`, virtual: true, type: kind, status: 'planned', [kind === 'income' ? 'incomeRuleId' : 'recurringExpenseId']: rule.id, description: rule.name, amount: sign * rule.amount, budgetDate: d, expectedDate: d, bankDate: null, accountId: rule.accountId, categoryId: rule.categoryId, reserveId: rule.reserveId ?? null }));
-  return [...incomeRules.flatMap(r => expand(r, r.startDate, 'income', 1)), ...recurringExpenses.flatMap(r => expand(r, r.nextDate, 'expense', -1))].sort((a, b) => a.budgetDate.localeCompare(b.budgetDate));
+  const expand = (rule, anchor, kind, sign) => dates({ ...rule, anchor }, from, to).filter(d => !done.has(`${rule.id} ${d}`)).map(d => ({ id: `${rule.id}:${d}`, virtual: true, type: kind, status: 'planned', [kind === 'income' ? 'incomeRuleId' : 'recurringExpenseId']: rule.id, description: rule.name, amount: sign * rule.amount, budgetDate: salaries?.dateFor({ type: kind, categoryId: rule.categoryId, description: rule.name }, d) ?? d, expectedDate: d, bankDate: null, accountId: rule.accountId, categoryId: rule.categoryId, reserveId: rule.reserveId ?? null }));
+  return [...incomeRules.flatMap(r => expand(r, r.startDate, 'income', 1)), ...recurringExpenses.flatMap(r => expand(r, r.nextDate, 'expense', -1))].sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
 }

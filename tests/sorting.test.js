@@ -30,7 +30,7 @@ test('manda la regla de la familia, después lo que eligió para ese nombre y al
 test('los guardados sin categoría se juntan por nombre, y asignarlos no toca los demás ni los importes', async () => {
   const h = await family(); await h.move('Kiosco Ejemplo', 4, '2027-03-01'); await h.move('KIOSCO EJEMPLO', 5, '2027-03-08'); await h.move('Apotheke Ejemplo', 9, '2027-03-09'); const mine = await h.move('Kiosco Ejemplo', 6, '2027-02-27', 'Ropa');
   const list = toSort(h.model, h.book), kiosk = list.find(g => g.list.length === 2), known = list.find(g => g.name === 'Apotheke Ejemplo'); assert.equal(list.length, 2); assert.equal(kiosk.total, -eur(9)); assert.equal(h.label(known.proposal), 'Salud › Farmacia');
-  const before = h.model.result(h.model.current); await h.do(assign([[kiosk, h.cat('Comida')], [known, known.proposal]])); const now = h.model.result(h.model.current); assert.equal(unsorted(h.model).length, 0); assert.equal(h.p.get('Transactions', mine.id).categoryId, h.cat('Ropa'));
+  const before = h.model.result(h.model.current); await h.do(assign(h.model, [[kiosk, h.cat('Comida')], [known, known.proposal]])); const now = h.model.result(h.model.current); assert.equal(unsorted(h.model).length, 0); assert.equal(h.p.get('Transactions', mine.id).categoryId, h.cat('Ropa'));
   assert.deepEqual([now.expense, now.available], [before.expense, before.available]); assert.equal(h.p.getTransactions().filter(t => t.categoryId === h.cat('Comida')).length, 2); assert.equal(h.guess('Kiosco Ejemplo 77').name, 'Supermercado › Comida');
 });
 test('no se piden los de meses cerrados ni los que ya se proponen como dinero entre cuentas', async () => {

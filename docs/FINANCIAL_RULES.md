@@ -17,12 +17,19 @@ El código está en `src/domain` y no conoce ni las pantallas ni Google. Todo so
 
 El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con ahorro.
 
-**Previsto a fin de mes** = disponible hoy + ingresos del periodo sin cobrar.
+**Previsto a fin de mes** = disponible hoy + ingresos del periodo sin cobrar. Un sueldo que entrará a final de mes es del periodo siguiente, así que no suma aquí.
 
 ## Movimientos
 
 - **Ingreso y gasto** cuentan en el periodo de su fecha presupuestaria. La fecha del banco solo decide el saldo de la cuenta.
 - **Varios sueldos** son ingresos independientes, cada uno con su fecha e importe.
+- **Sueldo de final de mes:** cuenta para el periodo siguiente, porque es el dinero con el que se vive ese mes. Vale igual para lo previsto, lo importado, lo dictado y lo anotado a mano.
+  - Es final de mes si entra en los últimos 12 días del periodo. Los días y qué categorías son sueldo se cambian en Configuración o en Planificación (`Config`, clave `sueldos`). De entrada lo son las categorías de ingresos con nombre de sueldo y sus subcategorías; sin categoría, decide el texto. Las ayudas y los demás ingresos cuentan para su mes.
+  - Si llega ya en el mes nuevo, cuenta para ese mismo mes. Si estaba previsto, conserva el mes para el que se preveía aunque se adelante o se retrase.
+  - Solo cambia la fecha presupuestaria. La del banco, los saldos y el dinero total previsto a fin de cada mes son los mismos.
+  - Lo elegido a mano en «Cuenta para» manda. Al poner o quitar la categoría de sueldo, el mes cambia solo si nadie lo había elegido.
+  - Los que se guardaron antes con otro criterio se revisan en «Sueldos de final de mes»: se pasan los marcados y los demás no se vuelven a proponer (`en-su-mes:<id>`). En un mes cerrado no se toca nada.
+  - Si las cuentas empiezan con el mes, el sueldo que entró unos días antes está dentro del saldo inicial y no figura como ingreso. La app propone sacarlo de ahí: la cuenta empieza el día en que entró, con ese importe menos, y se anota el ingreso. El saldo de hoy no cambia.
 - **Transferencia entre cuentas propias:** dos filas con el mismo `transferId`. Nunca es ingreso ni gasto. Si solo ha llegado una parte, el resto aparece «en camino».
 - **Un gasto y un ingreso que eran el mismo dinero:** se unen en una transferencia desde el propio movimiento («Entre cuentas») o al revisar las parejas que propone la app. Se conservan las dos filas con su cuenta, fecha e importe, así que ningún saldo cambia; pierden la categoría y, si lo pagaba una reserva, el dinero vuelve a ella.
   - Se proponen si tienen el mismo importe en dos cuentas y 5 días o menos de diferencia, desde 10 € o si su texto indica que es un traspaso. Nada se une sin marcarlo. Lo descartado no se vuelve a proponer (`Config`, clave `separados:<id>:<id>`).

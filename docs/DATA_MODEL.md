@@ -23,6 +23,8 @@ Columnas de control en todas las hojas: `id`, `version`, `deleted`, `updatedAt`,
 - `key`\*: texto
 - `value`: texto
 
+Claves: `schemaVersion`, `currency`, `timeZone`, `locale`, `periodType`, `cycleStartDay`; `sueldos` (`{"days":12,"categories":[…]}`, 0 días para no usar la regla); y marcas de lo que la persona ha descartado: `separados:<id>:<id>`, `en-su-mes:<id>` y `sin-sueldo:<fecha>`.
+
 ### Users
 
 - `name`\*: texto
