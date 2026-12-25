@@ -1,4 +1,5 @@
 // Anotar, editar y borrar movimientos. Devuelven listas de cambios para DataProvider.commit().
+import { notedDone } from './noted.js';
 import { newId } from '../data/schema.js';
 import { AppError } from '../data/errors.js';
 import { periodOf } from '../domain/periods.js';
@@ -54,7 +55,7 @@ export function reserveBalance({ data }, reserveId, exceptTransaction) { return 
 export function deleteMovement(model, id) {
   const t = model.data.transactions.find(x => x.id === id); if (!t) throw new AppError('Ese movimiento ya no existe.'); assertOpen(model, t.budgetDate);
   const group = t.transferId ? model.data.transactions.filter(x => x.transferId === t.transferId) : [t];
-  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, [])];
+  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, []), ...notedDone(model, group.map(x => x.id))];
 }
 /** «Esta vez no»: la ocurrencia deja de estar prevista. */
 export const skipOccurrence = o => [{ table: 'Transactions', op: 'discard', record: { accountId: o.accountId, budgetDate: o.budgetDate, expectedDate: o.expectedDate, description: o.description, amount: o.amount, type: o.type, status: 'planned', categoryId: o.categoryId, incomeRuleId: o.incomeRuleId ?? null, recurringExpenseId: o.recurringExpenseId ?? null } }];

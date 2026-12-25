@@ -26,6 +26,7 @@ import { saveCategoryRule } from '../usecases/importing.js';
 import { dayOf, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
 import { addFirstSalary, alike, chooseFirstSalary, salaryCategories } from '../usecases/first-salary.js';
 import { canSpend, moveExpenses } from '../usecases/misplaced.js';
+import { notedDone } from '../usecases/noted.js';
 import { markOnline } from '../usecases/online.js';
 import { modelAfter } from '../usecases/starting.js';
 
@@ -137,6 +138,7 @@ export const FORMS = {
       const input = { id: d.id, type, amount: cents(f, 'amount'), refund: f.has('refund') && type === 'expense', accountId: f.get('accountId'), toAccountId: f.get('toAccountId'), date, posted: f.has('posted'), budgetDate: chosen ? budgetDateFor(date, chosen) : date, description: text(f, 'description') || text(f, 'merchant') || category?.name || { expense: 'Gasto', income: 'Ingreso', transfer: '' }[type], categoryId: category?.id ?? null, merchant: type === 'expense' ? text(f, 'merchant') : '', notes: text(f, 'notes'), reserveId: f.get('reserveId'), parts: readPieces(f), incomeRuleId: d.rule?.incomeRuleId, recurringExpenseId: d.rule?.recurringExpenseId, expectedDate: d.rule?.expectedDate };
       const old = d.id && s.find(d.id), same = f.has('twins') && old && old.type === type && old.categoryId !== (category?.id ?? null) ? twins(s.model, old) : [], changes = [...saveMovement(s.model, input), ...recategorize(s.model, same, category?.id ?? null)];
       if (type === 'expense') changes.push(...markOnline(s.model, changes[0].record, f.has('net')));
+      if (old) changes.push(...notedDone(s.model, [old.id]));
       // Un sueldo de final de mes que se deja a propósito en su mes no se vuelve a proponer para el siguiente.
       if (!chosen && ownPeriod(s, f) && !(old && old.budgetDate === date)) changes.push(...keepInMonth(s.model, changes[0].record.id));
       return { changes, message: same.length ? `Movimiento guardado y categoría cambiada en ${same.length} más` : 'Movimiento guardado', pour: true, account: input.accountId };

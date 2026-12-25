@@ -12,7 +12,8 @@ import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
 
 export const NOTE = '#anotar';
 const box = globalThis.NoteBox, IDLE = 60000, NAMES = { expense: 'Gasto', income: 'Ingreso' };
-const WHERE = { saving: 'Guardando…', sent: 'Enviado. Se suma a las cuentas al abrir Remanso.', waiting: 'Guardado en este dispositivo. Se enviará solo cuando haya conexión.', local: 'Guardado en este dispositivo. Se suma a las cuentas al abrir Remanso aquí.' };
+// Qué ha pasado con la nota: [título, qué queda por hacer], que nunca es nada.
+const WHERE = { saving: ['Apuntado', 'Guardando…'], sent: ['Enviado', 'Ya está, puedes cerrar. Lo repasas cuando entres en Remanso.'], waiting: ['Guardado', 'Se enviará solo cuando haya conexión. Puedes cerrar y repasarlo cuando entres en Remanso.'], local: ['Guardado', 'Ya está, puedes cerrar. Espera en este dispositivo y lo repasas aquí cuando entres en Remanso.'] };
 let host = null, now = null, voice = null, hiddenAt = 0;
 
 const when = date => { const t = today(); return date === t ? 'hoy' : date === addDays(t, -1) ? 'ayer' : date === addDays(t, 1) ? 'mañana' : `el ${formatDate(date)}`; };
@@ -28,8 +29,8 @@ const STEPS = {
     <div class="pair"><label>Importe (€)<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" required value="${note.amount ? moneyInput(note.amount) : ''}"></label><label>Fecha<input name="date" type="date" required value="${note.date}"></label></div>
     <label>En qué<input name="description" maxlength="120" autocomplete="off" value="${note.description}"></label>
     <div class="pair"><label>Categoría<input name="category" maxlength="80" autocomplete="off" placeholder="Se decide sola" value="${note.category}"></label><label>Cuenta<input name="account" maxlength="80" autocomplete="off" placeholder="La de siempre" value="${note.cash ? 'Efectivo' : note.account}"></label></div><p class="neg" role="alert">${now.error}</p><div class="acts"><button class="btn main">Guardar</button>${act('cancel', 'Cancelar')}</div></form>`,
-  done: ({ note } = now) => html`<h1 tabindex="-1">Apuntado</h1><div class="slip"><p class="num">${note.kind === 'income' ? '+' : ''}${formatMoney(note.amount)}</p><p><b>${note.description || NAMES[note.kind]}</b>${note.merchant && note.merchant !== note.description ? `, en ${note.merchant}` : ''}</p><p>${[note.refund && 'Devolución', note.cash && 'En efectivo', when(note.date)].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())}</p>${(note.category || note.account) && html`<p>${[note.category && `Categoría: ${note.category}`, note.account && `Cuenta: ${note.account}`].filter(Boolean).join('. ')}</p>`}</div>
-    <p role="status" class="dim">${WHERE[now.where]}</p>${mic('Anotar otro')}<div class="acts">${!canListen && act('again', 'Anotar otro', 'btn main')}${act('edit', 'Corregir')}${act('undo', 'Deshacer')}</div>`
+  done: ({ note } = now) => html`<h1 tabindex="-1">${icon('check')}${WHERE[now.where][0]}</h1><p role="status">${WHERE[now.where][1]}</p><div class="slip"><p class="num">${note.kind === 'income' ? '+' : ''}${formatMoney(note.amount)}</p><p><b>${note.description || NAMES[note.kind]}</b>${note.merchant && note.merchant !== note.description ? `, en ${note.merchant}` : ''}</p><p>${[note.refund && 'Devolución', note.cash && 'En efectivo', when(note.date)].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())}</p>${(note.category || note.account) && html`<p>${[note.category && `Categoría: ${note.category}`, note.account && `Cuenta: ${note.account}`].filter(Boolean).join('. ')}</p>`}</div>
+    ${mic('Anotar otro')}<div class="acts">${!canListen && act('again', 'Anotar otro', 'btn main')}${act('edit', 'Corregir')}${act('undo', 'Deshacer')}</div>`
 };
 function draw(focus = true) {
   if (!host) return; render(host, html`<div class="gate anotar" data-step="${now.step}">${STEPS[now.step]()}${now.step !== 'hear' && act('leave', 'Abrir Remanso', 'link')}</div>`);

@@ -40,6 +40,7 @@ import { addItem, keepCopy, pdfItem, pdfPlace, readItem, setItem, startArchive, 
 import { DriveFiles, FolderError } from './data/drive-files.js';
 import { FOLDER, savedStatements } from './domain/statements.js';
 import { readFile, useColumns } from './import/read.js';
+import { notedDone } from './usecases/noted.js';
 import { MARK } from './usecases/online.js';
 import { forgetStatement, keepStatement } from './usecases/statements.js';
 import { rememberGathered } from './usecases/gathered.js';
@@ -151,6 +152,7 @@ const ACTIONS = {
   },
   movement: b => { const t = s.find(b.dataset.id); if (t) openForm('movement', { t, virtual: Boolean(t.virtual) }); },
   skip: b => { const t = s.find(b.dataset.id); return confirm(`¿Quitar «${t.description}» de lo previsto esta vez?`) && change(() => skipOccurrence(t), 'Quitado de lo previsto'); },
+  'noted-ok': () => change(() => notedDone(s.model, s.noted.map(x => x.t.id)), 'Repasado'),
   'delete-movement': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Borrar la transferencia en las dos cuentas?' : `¿Borrar «${t.description}»?`) && change(() => deleteMovement(s.model, t.id), 'Movimiento borrado', true); },
   'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },

@@ -44,6 +44,7 @@ Se crea con BotFather y su token se pega en Configuración. Cada persona vincula
 - Sin una cuenta en la frase se usa la misma que propone el formulario. «En efectivo» usa la cuenta de efectivo, si hay una sola. Si la dicha no existe, la nota queda por revisar, porque en otra cuenta descuadraría los saldos.
 - Si el movimiento ya se cambió o se borró en la app, vale lo de la app.
 - Si el mes está cerrado, cuenta para el siguiente abierto.
+- Todo lo registrado así queda en «Anotaciones por repasar», en Inicio y en Movimientos, hasta que alguien lo da por bueno, lo corrige o lo borra. Avisa si hay otro igual ese día. Ya cuenta en los saldos: repasarlo no es obligatorio.
 - Lo que no se puede guardar solo queda en «Nota por revisar» y se completa en el formulario.
 - Si dos personas abren la app a la vez, el buzón entrega las notas solo a una.
 

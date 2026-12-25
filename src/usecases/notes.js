@@ -1,5 +1,6 @@
 // Pasa a movimientos lo anotado sin abrir la app: desde el icono «Anotar» o por Telegram. Devuelve cambios para DataProvider.commit().
 import { deleteMovement, saveMovement } from './movements.js';
+import { askReview } from './noted.js';
 import { canSpend } from './misplaced.js';
 import { AppError } from '../data/errors.js';
 import { chosenBy, guess, sayable } from '../import/classify.js';
@@ -41,7 +42,7 @@ export function registerNotes(model, notes, { rowOf, ...rest }) {
       if (note.void) { if (mine) out.changes.push(...deleteMovement(model, note.id)); } else if (!row || (mine && note.n > 1)) {
         if (!accounts.length) throw new AppError('Añade primero una cuenta del banco.'); draft = draftOf(model, note, { accounts, names, ...rest }); if (!(note.amount > 0)) throw new AppError('Falta el importe.');
         // En otra cuenta descuadraría los saldos, así que no se elige por la persona.
-        if (draft.unknown.account) throw new AppError(`No hay ninguna cuenta que se llame «${draft.unknown.account}».`); if (!row || !same(row, draft)) { out.changes.push(...saveMovement(model, draft)); out.added.push(draft); }
+        if (draft.unknown.account) throw new AppError(`No hay ninguna cuenta que se llame «${draft.unknown.account}».`); if (!row || !same(row, draft)) { out.changes.push(...saveMovement(model, draft), ...askReview(model, draft.id)); out.added.push(draft); }
       }
       out.done.push(note);
     } catch (e) { if (!(e instanceof AppError)) throw e; out.stuck.push({ note, why: e.message, draft }); }

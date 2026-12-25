@@ -5,6 +5,8 @@ import { newId } from '../src/data/schema.js';
 import { buildModel, readData } from '../src/domain/model.js';
 import { buildBook } from '../src/import/classify.js';
 import { draftOf, newest, registerNotes } from '../src/usecases/notes.js';
+import { notedDone, unreviewed } from '../src/usecases/noted.js';
+import { deleteMovement } from '../src/usecases/movements.js';
 import { best, understand } from '../src/note/understand.js';
 import { makeScript, secret } from '../src/note/script.js';
 
@@ -83,6 +85,11 @@ test('la categoría y la cuenta dichas al anotar valen al registrar, y si no se 
   assert.equal(r.added.find(t => t.id === e.id).unknown.category, 'Mascotas'); assert.equal(f.get(x.id), null, 'en otra cuenta descuadraría los saldos'); assert.match(r.stuck[0].why, /«Banco Lejano»/); assert.equal(r.stuck[0].draft.description, 'Pan');
   await f.run([{ ...d, n: 2, edited: true, category: 'ocio', account: '', cash: true }]); assert.deepEqual(got(d), ['Tienda de coque', id('Ocio'), f.cash.id], 'corregir solo la categoría o la cuenta también cuenta');
   const old = { ...note('7 euros de pan categoría salud'), edited: true, amount: 750 }; delete old.category; delete old.account; await f.run([old]); assert.deepEqual([f.get(old.id).amount, f.get(old.id).categoryId], [-750, id('Salud')], 'un buzón anterior no guarda los nombres');
+});
+test('lo anotado queda por repasar hasta que se da por bueno, se corrige o se borra', async () => {
+  const f = await family(), a = note('12 euros en el cine'), b = note('12 euros en el cine'), c = note('9 euros en un bar'), left = () => unreviewed(buildModel(readData(f.p), TODAY)), ids = () => left().map(x => x.t.id).sort(); await f.run([a, b, c]); assert.deepEqual(ids(), [a.id, b.id, c.id].sort()); assert.deepEqual(left().map(x => [x.t.id === c.id, x.twin]).sort(), [[false, true], [false, true], [true, false]], 'avisa si hay dos iguales');
+  await f.run([a, { ...c, n: 2, amount: 950, edited: true }]); assert.equal(ids().length, 3, 'repetir o corregir no lo apunta dos veces'); await f.p.commit(notedDone(buildModel(readData(f.p), TODAY), [a.id])); assert.deepEqual(ids(), [b.id, c.id].sort()); await f.run([a]); assert.equal(ids().length, 2, 'lo repasado no vuelve');
+  await f.p.commit(deleteMovement(buildModel(readData(f.p), TODAY), b.id)); assert.deepEqual(ids(), [c.id]); assert.deepEqual(notedDone(buildModel(readData(f.p), TODAY), [b.id]), [], 'al borrar el movimiento se borra la marca');
 });
 test('bot de Telegram: dice la categoría y la cuenta que ha entendido', async () => {
   const box = await mailbox(); box.master('bot', { token: TOKEN, url: URL_, secret: 'q'.repeat(40) }); box.master('code', { code: 'c'.repeat(24), name: 'Persona B' }); const chat = chatOf(box); chat.say(`/start ${'c'.repeat(24)}`);

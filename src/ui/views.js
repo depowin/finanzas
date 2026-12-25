@@ -11,6 +11,7 @@ import { categoriesView } from './categories.js';
 import { MONTH_VIEWS } from './month.js';
 import { PLAN_VIEWS } from './plan.js';
 import { importView } from './import.js';
+import { notedView } from './noted.js';
 import { sortingView } from './sorting.js';
 import { statementsView } from './statements.js';
 import { duesView, dueText, dueTitle } from './dues.js';
@@ -48,9 +49,9 @@ function settingsView(s) {
 /** La parte del sueldo se llama como la categoría de sus pagos. */
 const called = (s, k, t) => k === 'cuotas' ? dueTitle(s) : t;
 const moreView = s => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'extractos', 'presupuestos', 'cuotas', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${called(s, k, t)}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, extractos: statementsView, cuotas: duesView };
-/** Importar y asignar categorías no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
-const place = view => view === 'importar' || view === 'asignar' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, anotado: notedView, extractos: statementsView, cuotas: duesView };
+/** Importar, asignar categorías y repasar lo anotado no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
+const place = view => view === 'importar' || view === 'asignar' || view === 'anotado' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 
 export const navigation = (view, s) => SECTIONS.map(([k, t]) => html`<a href="#${k}" ${k === place(view) ? html`aria-current="page"` : ''}>${icon(k)}${called(s, k, t)}</a>`);
 export const tabs = (view, canEdit) => { const at = ['inicio', 'movimientos', 'planificacion'].includes(below(view)) ? below(view) : 'mas', tab = (k, t) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`; return html`${tab('inicio', 'Inicio')}${tab('movimientos', 'Movimientos')}${canEdit && html`<button type="button" class="add" data-do="add"><span>${icon('plus')}</span>Añadir</button>`}${tab('planificacion', 'Planes')}${tab('mas', 'Más')}`; };
