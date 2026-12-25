@@ -71,7 +71,7 @@ const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
 const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null });
-let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, looking = false, voice = null, gathering = false, later = false; const box = globalThis.NoteBox, who = newId();
+let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, voice = null, gathering = false, later = false; const box = globalThis.NoteBox, who = newId();
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
 const explain = e => e instanceof AppError ? e.message : 'Algo no ha funcionado. Recarga la página e inténtalo de nuevo.';
@@ -167,7 +167,7 @@ const ACTIONS = {
   change: () => { state.data = null; eraseCopy(); forgetUser(); remembered.set(null); history.replaceState(null, '', location.pathname); draw(true); },
   'copy-off': async () => { if (!confirm('¿Borrar la copia de este dispositivo? Cada vez que abras la app habrá que entrar con Google.')) return; setKeeps(false); await eraseCopy(); say('Copia borrada'); keepScroll(); },
   'copy-on': () => { setKeeps(true); keep(state.data); say('Este dispositivo guardará una copia'); keepScroll(); },
-  refresh: async () => { await withSession(reload); keepScroll(); say('Datos actualizados'); collect(); looking = true; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
+  refresh: async () => { await withSession(reload); keepScroll(); say('Datos actualizados'); collect(); navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); },
   invite: async () => { const url = `${location.origin}${location.pathname}#doc=${state.data.documentId}`; try { await navigator.clipboard.writeText(url); say('Enlace copiado'); } catch { prompt('Copia este enlace:', url); } },
   export: async () => { if (stale) await withSession(catchUp); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(state.data.exportAll(), null, 1)], { type: 'application/json' })); a.download = `finanzas-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
   resolve: b => act(() => state.data.resolve(b.dataset.table, b.dataset.id, b.dataset.commit), 'Resuelto'),
@@ -539,8 +539,7 @@ const start = async () => { try { await auth.prepare(); state.ready = true; stat
 start(); addEventListener('online', () => { if (!state.ready) start(); });
 onPull(() => Boolean(state.data) && !$('dialog[open]'), async () => { try { await ACTIONS.refresh(); } catch (e) { say(explain(e)); } });
 if ('serviceWorker' in navigator) {
-  // Al actualizar los datos también se mira si hay versión nueva de la app. No se recarga sola: se perdería la sesión y lo que esté a medias.
-  // Al abrirla ya se carga la última, así que solo se avisa si aparece después.
-  const had = Boolean(navigator.serviceWorker.controller); navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && looking) say('Hay una versión nueva de la app. Ciérrala y ábrela cuando te venga bien.'); });
+  // La app se abre con la versión guardada y la nueva llega después. Si todavía nadie ha tocado nada, entra sola; si no, solo se avisa: recargar cerraría la sesión y perdería lo que esté a medias.
+  const had = Boolean(navigator.serviceWorker.controller); navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if (navigator.userActivation?.hasBeenActive === false && !sent && !auth.getToken() && !$('dialog[open]')) location.reload(); else say('Hay una versión nueva de la app. Ciérrala y ábrela cuando te venga bien.'); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

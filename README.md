@@ -22,7 +22,7 @@ App web privada para saber cuánto podéis gastar sin tocar el ahorro. HTML, CSS
 
 - Pruebas: `npm test` (Node 22 o posterior, sin dependencias).
 - En local: cualquier servidor estático en esta carpeta. Para entrar con Google, su origen debe estar autorizado en el cliente OAuth.
-- Al añadir un archivo en `src`, inclúyelo en la lista de `sw.js`.
+- Al añadir un archivo en `src`, inclúyelo en la lista de `sw.js`. Tras cualquier cambio, `npm test` dice qué `VERSION` poner ahí: la app se abre con la versión guardada en el dispositivo y solo descarga otra si cambia ese nombre.
 
 ## Documentación
 
