@@ -27,6 +27,7 @@ import { saveCategoryRule } from '../usecases/importing.js';
 import { dayOf, keepInMonth, saveSalaryRule, settleStrays, strays, usualDays } from '../usecases/salaries.js';
 import { addFirstSalary, alike, chooseFirstSalary, salaryCategories } from '../usecases/first-salary.js';
 import { canSpend, moveExpenses } from '../usecases/misplaced.js';
+import { setReinvest } from '../usecases/reinvested.js';
 import { notedDone } from '../usecases/noted.js';
 import { markOnline } from '../usecases/online.js';
 import { modelAfter } from '../usecases/starting.js';
@@ -111,7 +112,7 @@ const pickedPays = (f, ids) => new Map(ids.map(id => [id, f.get(`pay-${id}`)]).f
 
 /** Nombre de cada cifra del mes, y las que cuentan solo una parte del movimiento cuando el resto lo paga una reserva. */
 const cat = (s, id) => s.label(id) ?? 'Sin categoría', jarName = (s, id) => s.model.data.reserves.find(r => r.id === id)?.name;
-const FIGURES = { income: 'Ingresos', expense: 'Gastos', daily: 'Gastos del mes', trips: 'Para viajes', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y cuentas sin contar', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
+const FIGURES = { income: 'Ingresos', expense: 'Gastos', daily: 'Gastos del mes', trips: 'Para viajes', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor, intereses invertidos y cuentas sin contar', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
 const PARTIAL = new Set(['category', 'online-in', 'due', 'used', 'jar-out', 'spent', 'wait']);
 
 /** Lo escrito en el formulario, como una fila del banco, para proponerle categoría. */
@@ -206,8 +207,18 @@ export const FORMS = {
   },
   /** Desactivar una cuenta: cómo quedarán las cifras y qué pasa con lo que aún se cobra o se paga en ella. */
   'account-menu': {
-    open: (s, { a }) => html`<h2 id="dlg-t">${a.name}</h2><ul class="cards">${[['square', 'interna', 'Comparar con el banco', 'Busca por qué no coincide el saldo'], ['balance', 'ajustar', 'Ajustar saldo', 'Anota la diferencia sin buscar la causa'], ['account', 'editar', 'Editar', 'Nombre, tipo y saldo inicial'], ['set-aside', 'archivo', 'Desactivar', 'Si ya no la usáis. Conserva sus movimientos']].map(([act, symbol, name, what]) => html`<li>${button(html`<span class="tile" style="--t:${TINT[a.type]}">${icon(symbol)}</span><span>${name}<small class="dim">${what}</small></span>${icon('right')}`, act, { id: a.id }, 'opt')}</li>`)}</ul><div class="acts">${button('Cancelar', 'close')}</div>`,
+    open: (s, { a }) => html`<h2 id="dlg-t">${a.name}</h2><ul class="cards">${[['square', 'interna', 'Comparar con el banco', 'Busca por qué no coincide el saldo'], ['balance', 'ajustar', 'Ajustar saldo', 'Anota la diferencia sin buscar la causa'], ['reinvest', 'investment', 'Intereses', s.model.reinvested.on(a.id) ? 'Se invierten solos: no son ingreso' : 'Cuentan como ingreso'], ['account', 'editar', 'Editar', 'Nombre, tipo y saldo inicial'], ['set-aside', 'archivo', 'Desactivar', 'Si ya no la usáis. Conserva sus movimientos']].map(([act, symbol, name, what]) => html`<li>${button(html`<span class="tile" style="--t:${TINT[a.type]}">${icon(symbol)}</span><span>${name}<small class="dim">${what}</small></span>${icon('right')}`, act, { id: a.id }, 'opt')}</li>`)}</ul><div class="acts">${button('Cancelar', 'close')}</div>`,
     draft: () => ({})
+  },
+  /** Si los intereses de una cuenta se invierten solos o son un ingreso. */
+  reinvest: {
+    open(s, { id }) {
+      const a = s.accounts.find(x => x.id === id), { interest, on } = s.model.reinvested, list = s.model.data.transactions.filter(t => t.accountId === id && interest(t));
+      return form(`Intereses de «${a.name}»`, html`${check('reinvest', 'Se invierten solos', on(id))}<p class="dim">Con esto marcado, no cuentan como ingreso ni en «Disponible hoy»: van al ahorro acumulado. El saldo de la cuenta no cambia. Los meses cerrados conservan sus cifras.</p>
+        <p class="dim">${list.length ? `En esta cuenta hay ${list.length === 1 ? '1 abono' : `${list.length} abonos`} de intereses, ${formatMoney(list.reduce((n, t) => n + t.amount, 0))} en total.` : 'En esta cuenta todavía no hay intereses.'}</p>`, 'Guardar');
+    },
+    draft: (s, { id }) => ({ id }),
+    save: (s, f, { id }) => ({ changes: setReinvest(s.model, id, f.has('reinvest')), message: f.has('reinvest') ? 'Los intereses no cuentan como ingreso' : 'Los intereses cuentan como ingreso', pour: true })
   },
   'set-aside': {
     open(s, { id }) {

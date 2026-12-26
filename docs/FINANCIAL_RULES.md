@@ -47,6 +47,7 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
 - **Devolución:** gasto con signo positivo. Reduce el gasto de su categoría.
 - **Ajuste:** diferencia entre el saldo real y el calculado. Cambia el dinero disponible, pero no los ingresos, los gastos ni el ahorro generado.
 - **Cambio de valor:** el ajuste de una cuenta de inversión, o el dinero que llega de una cuenta propia que la app aún no llevaba. Va al ahorro acumulado y nunca a «Disponible hoy».
+- **Intereses que se invierten solos:** en las cuentas de inversión y en las que traen del banco compras de valores, los intereses cobrados no son ingreso ni «Disponible hoy»: van al ahorro acumulado, porque el banco compra valores con ellos. Se reconocen por su texto o por su categoría; los dividendos no entran. Se cambia por cuenta en Opciones, «Intereses» (`Config`, clave `intereses:<cuenta>`). El movimiento guardado no cambia, ni tampoco ningún saldo (`domain/reinvested.js`). Los meses cerrados conservan las cifras del cierre.
 - **Inversiones y otras posiciones** suman al total y se indican aparte como no disponibles al momento. Las compras, ventas y cambios de valor se ven en Inversiones, no entre los movimientos del banco. Dentro de una cuenta del banco se resumen en una línea por mes, para que el saldo final se pueda comprobar.
 - **Saldo al final de cada mes de una cuenta:** saldo inicial más lo contabilizado hasta ese día, por la fecha del banco. Una compra asignada a otro mes cuenta aquí en el día en que se cargó.
 

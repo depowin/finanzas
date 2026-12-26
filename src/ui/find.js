@@ -6,7 +6,7 @@ import { sum } from '../domain/ledger.js';
 
 const FILTERS = [['todos', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos'], ['internet', 'Por internet'], ['viajes', 'De viaje'], ['transfer', 'Entre cuentas'], ['adjustment', 'Ajustes'], ['pending', 'Pendientes']];
 const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const passes = (s, t, filter) => filter === 'todos' || (filter === 'pending' ? t.status !== 'posted' : filter === 'internet' ? s.online(t) : filter === 'viajes' ? Boolean(s.trip(t)) : t.type === filter);
+const passes = (s, t, filter) => filter === 'todos' || (filter === 'pending' ? t.status !== 'posted' : filter === 'internet' ? s.online(t) : filter === 'viajes' ? Boolean(s.trip(t)) : t.type === filter && !(filter === 'income' && s.reinvested(t)));
 /** Todo por lo que se encuentra un movimiento. El importe vale con el punto de los miles y sin él. */
 const words = (s, t, where) => { const amount = formatMoney(Math.abs(t.amount)); return plain([t.description, t.merchant, t.notes, s.trip(t)?.name, ...s.shares(t).map(x => s.label(x.categoryId)), t.type === 'transfer' ? s.transferText(t) : '', where, amount, amount.replaceAll('.', '')].filter(Boolean).join(' ')); };
 /** Regla para saber si un movimiento coincide con el filtro y con el texto. where: el nombre de su cuenta, si también se busca por él. */
