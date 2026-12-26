@@ -1,7 +1,7 @@
 // Gastos e ingresos ya guardados que eran dinero entre cuentas propias. Todos los datos son inventados.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { deleteMovement, saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js';
-import { canSplit, joinPair, likelyPairs, moveBetween, otherSides, settlePairs, splitTransfer, turnInto, turnTransfer } from '../src/usecases/transfers.js'; import { importChanges, undoImport } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { contribute, saveReserve } from '../src/usecases/reserves.js'; import { saveRule } from '../src/usecases/planning.js';
+import { canSplit, joinPair, likelyPairs, moveBetween, otherSides, OUTSIDE, settlePairs, splitTransfer, turnInto, turnTransfer } from '../src/usecases/transfers.js'; import { importChanges, undoImport } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { contribute, saveReserve } from '../src/usecases/reserves.js'; import { saveRule } from '../src/usecases/planning.js';
 
 const eur = c => c * 100;
 async function family(today = '2027-03-17') {
@@ -35,7 +35,8 @@ test('las parejas se proponen una sola vez cada una, la más próxima, y las des
   const h = await family(); for (const [d, a] of [['2027-03-01', 'uno'], ['2027-03-04', 'dos']]) { await h.move('Común', -eur(100), d, `Alba Ejemplo ${a}`); await h.move('Ahorro', eur(100), d, `Alba Ejemplo entra ${a}`); }
   await h.move('Común', -eur(50), '2027-03-02', 'Supermercado'); await h.move('Ahorro', eur(50), '2027-03-06', 'Regalo'); await h.move('Común', -eur(5), '2027-03-02', 'Café'); await h.move('Ahorro', eur(5), '2027-03-02', 'Vecino'); await h.move('Común', -eur(70), '2027-03-01', 'Traspaso'); await h.move('Ahorro', eur(70), '2027-03-09', 'Muy tarde');
   const { pairs } = likelyPairs(h.model); assert.deepEqual(pairs.map(p => [p.out.description, p.into.description, p.sure]).sort(), [['Alba Ejemplo dos', 'Alba Ejemplo entra dos', true], ['Alba Ejemplo uno', 'Alba Ejemplo entra uno', true], ['Supermercado', 'Regalo', false]]);
-  const key = p => `${p.out.id}:${p.into.id}`; await h.do(settlePairs(h.model, pairs.map(p => [p.out.id, p.into.id]), new Set(pairs.filter(p => p.sure).map(key)))); assert.equal(likelyPairs(h.model).pairs.length, 0); assert.equal(h.p.getTransactions().filter(t => t.type === 'transfer').length, 4); assert.equal(h.one('Regalo').type, 'income');
+  const key = p => `${p.out.id}:${p.into.id}`; await h.do(settlePairs(h.model, pairs.map(p => [p.out.id, p.into.id]), new Set(pairs.filter(p => p.sure).map(key)))); assert.deepEqual(likelyPairs(h.model).pairs.map(p => p.into.description), ['Regalo'], 'lo que se deja sin marcar se vuelve a proponer');
+  const rest = likelyPairs(h.model).pairs.map(p => [p.out.id, p.into.id]); await h.do(settlePairs(h.model, rest, new Set(), { drop: { pairs: rest } })); assert.deepEqual([likelyPairs(h.model).pairs.length, likelyPairs(h.model).left.length], [0, 1]); assert.equal(h.p.getTransactions().filter(t => t.type === 'transfer').length, 4); assert.equal(h.one('Regalo').type, 'income');
 });
 test('si falta la otra parte se anota allí, y el extracto que llega después no la duplica', async () => {
   const h = await family(); await h.load('Común', [['2027-03-10', 'Alba Ejemplo', -eur(300)], ['2027-03-11', 'Tienda', -eur(20)]]); await h.do(moveBetween(h.model, h.one('Alba Ejemplo'), h.id('Ahorro'))); assert.deepEqual([h.now.expense, h.saldo('Ahorro'), h.now.transit], [eur(20), eur(5300), 0]);
@@ -71,4 +72,26 @@ test('un gasto que acabó entre cuentas con una de inversión pasa a gasto del b
   // Uno anotado a mano sirve para los dos tipos. Dos movimientos de verdad se separan antes.
   await h.move('Común', eur(60), '2027-03-12', 'A mano', { type: 'transfer', toAccountId: h.id('Fondo') }); assert.equal(turnInto(h.p, h.model, h.one('A mano'), 'income').keep.amount, eur(60)); await h.do(turn(h.one('A mano'))); assert.deepEqual([legs('A mano').length, h.saldo('Común'), h.saldo('Fondo')], [1, eur(4825), eur(1000)]);
   await h.move('Común', -eur(90), '2027-03-10', 'Sale'); await h.move('Ahorro', eur(90), '2027-03-10', 'Entra'); await h.do(joinPair(h.model, h.one('Sale'), h.one('Entra'))); assert.equal(turnInto(h.p, h.model, h.one('Sale'), 'expense'), null); assert.throws(() => turn(h.one('Sale')), /Sepáralos antes/);
+});
+test('lo que solo está en una cuenta se junta por nombre y se decide de una vez', async () => {
+  const h = await family(); await h.load('Común', [['2027-03-02', 'Alba Ejemplo', -eur(300)], ['2027-03-05', 'Alba Ejemplo', -eur(100)], ['2027-03-09', 'ALBA EJEMPLO', -eur(50)], ['2027-03-10', 'Alba Panadera', -eur(4)], ['2027-03-10', 'Umbuchung', -eur(7)], ['2027-03-11', 'Tienda', -eur(20)]]);
+  // Con el nombre de quien usa la app, o si lo dice el texto. Compartir solo el nombre de pila no basta.
+  const find = (...people) => likelyPairs(h.model, people).groups.map(g => [g.name, g.list.length, g.to]); assert.deepEqual(find('Alba Ejemplo'), [['ALBA EJEMPLO', 3, null], ['Umbuchung', 1, null]]);
+  // Sin conocer a nadie, basta con marcar uno: los demás con ese nombre salen con la misma cuenta.
+  assert.deepEqual(find(), [['Umbuchung', 1, null]]); await h.do(moveBetween(h.model, h.p.getTransactions().find(t => t.amount === -eur(300)), h.id('Ahorro'))); assert.deepEqual(find(), [['ALBA EJEMPLO', 2, h.id('Ahorro')], ['Umbuchung', 1, null]]);
+  const [g, u] = likelyPairs(h.model).groups; await h.do(settlePairs(h.model, [], new Set(), { sent: new Map([...g.list.map(t => [t.id, g.to]), [u.list[0].id, OUTSIDE]]) }));
+  assert.deepEqual([h.now.expense, h.now.income, h.saldo('Ahorro'), h.saldo('Común'), h.now.transit], [eur(24), 0, eur(5450), eur(4519), 0]); assert.deepEqual(find('Alba Ejemplo'), []); assert.equal(h.one('Umbuchung').type, 'adjustment'); assert.ok(canSplit(h.p, h.model, h.one('Umbuchung')));
+  // Y lo que se importe después ya llega como traspaso, salvo que lo rechace una regla o descuadre un saldo comprobado.
+  const next = () => h.plan('Común', [['2027-03-16', 'Alba Ejemplo', -eur(60)]]).rows[0].what; assert.equal(next(), `t:${h.id('Ahorro')}`); const rule = await h.p.save('CategoryRules', { pattern: 'Alba Ejemplo', categoryId: h.cat('Ocio') }); assert.equal(next(), `c:${h.cat('Ocio')}`); await h.p.remove('CategoryRules', rule);
+  await h.p.save('BalanceChecks', { accountId: h.id('Ahorro'), date: '2027-03-17', balance: eur(5450) }); assert.equal(next(), ''); await h.load('Común', [['2027-03-16', 'Alba Ejemplo', -eur(60)]]); assert.deepEqual(find(), [['Alba Ejemplo', 1, null]]);
+  const { groups: [x] } = likelyPairs(h.model); await h.do(settlePairs(h.model, [], new Set(), { drop: { groups: [x.key] } })); assert.deepEqual(find(), []);
+});
+test('si la otra parte estaba con otra fecha, se une con ella en vez de añadirla', async () => {
+  const h = await family(); await h.load('Común', [['2027-03-02', 'Umbuchung', -eur(300)]]); await h.load('Ahorro', [['2027-03-11', 'Entrada', eur(300)]]); const { groups: [g], pairs } = likelyPairs(h.model); assert.equal(pairs.length, 0);
+  await h.do(settlePairs(h.model, [], new Set(), { sent: new Map([[g.list[0].id, h.id('Ahorro')]]) })); assert.deepEqual([h.p.getTransactions().length, h.now.income, h.now.expense, h.saldo('Ahorro')], [2, 0, 0, eur(5300)]);
+});
+test('un traspaso completado por la app y traído también por el banco deja de contar dos veces', async () => {
+  const h = await family(); await h.load('Común', [['2027-03-02', 'Alba Ejemplo', -eur(300)]]); await h.load('Ahorro', [['2027-03-06', 'Abono', eur(300)]], new Map([[0, { apart: true }]])); await h.do(moveBetween(h.model, h.one('Alba Ejemplo'), h.id('Ahorro'))); assert.deepEqual([h.saldo('Ahorro'), h.now.income], [eur(5600), eur(300)]);
+  const { pairs, doubles: [d] } = likelyPairs(h.model); assert.deepEqual([pairs.length, d.sure, d.real.description], [0, true, 'Abono']); await h.do(settlePairs(h.model, [], new Set(), { doubles: [[d.extra.id, d.real.id]] }));
+  assert.deepEqual([h.saldo('Ahorro'), h.now.income, h.now.expense, h.now.transit, h.p.getTransactions().length, likelyPairs(h.model).doubles.length], [eur(5300), 0, 0, 0, 2, 0]); assert.equal(new Set(h.p.getTransactions().map(t => t.transferId)).size, 1);
 });

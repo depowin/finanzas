@@ -6,28 +6,51 @@ import { formatDate } from '../domain/dates.js';
 import { formatMoney } from '../domain/money.js';
 import { alike } from '../import/classify.js';
 import { BETWEEN, days, MINIMUM, soundsLikeTransfer } from '../import/match.js';
+import { isPerson, ownBook, ownKey, saysOwn } from '../import/own.js';
 import { offAccounts } from '../domain/aside.js';
 import { assertOpen, saveMovement } from './movements.js';
 import { assertActive, canSpend } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
-const FAR = 20, said = t => [t.description, t.merchant, t.notes].filter(Boolean).join(' '), money = t => t.type === 'income' || t.type === 'expense' || (t.type === 'adjustment' && Boolean(t.importBatchId));
+/** Días entre una parte y la otra: al buscarla a mano, si el texto dice que es un traspaso y si la app ya había añadido una parte. */
+const FAR = 20, SURE = 7, DOUBLE = 10, said = t => [t.description, t.merchant, t.notes].filter(Boolean).join(' '), money = t => t.type === 'income' || t.type === 'expense' || (t.type === 'adjustment' && Boolean(t.importBatchId));
 const closed = (model, t) => Boolean(periodOf(model.periods, t.budgetDate)?.closed), free = t => t.status === 'posted' && !t.transferId && money(t), gap = (a, b) => Math.abs(days(a.bankDate, b.bankDate));
 /** Marca de que dos movimientos no son el mismo dinero, para no volver a proponerlos. Va en la tabla Config. */
 const apartKey = (a, b) => `separados:${[a.id, b.id].sort().join(':')}`;
 
-/** Parejas de gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa: unirlas quita un gasto que no lo es. sure: además lo dice su texto; si una de las cuentas está desactivada, hace falta. later: las que están en meses cerrados. */
+/** Grupo que la persona ha dicho que no es dinero entre cuentas. Va en la tabla Config, cuya clave admite 60 letras. */
+const notOwn = key => `no-traspaso:${key}`.slice(0, 60);
+
+/**
+ * Dinero entre cuentas que ahora cuenta como gasto o ingreso, o dos veces. Un movimiento solo sale en un sitio.
+ * pairs: gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa. sure: además lo dice su texto; si una de las cuentas está desactivada, hace falta.
+ * doubles: { extra, real }, un traspaso al que la app le añadió la otra parte y ese mismo dinero traído del banco. Sobra extra. sure: casi el mismo día.
+ * groups: los que no tienen la otra parte en la app, juntos por nombre, cuenta y sentido: { key, accountId, name, list, total, to }. to: la otra cuenta, si siempre ha sido la misma.
+ * left: parejas que se dejaron sin unir otra vez. later: parejas en meses cerrados.
+ */
 export function likelyPairs(model, people = []) {
-  const { data } = model, reserved = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), names = new Map(data.accounts.map(a => [a.id, a.name])), into = new Map(), found = [], off = offAccounts(data);
-  const list = data.transactions.filter(t => free(t) && !reserved.has(t.id)); for (const t of list) if (t.amount > 0) into.set(t.amount, [...(into.get(t.amount) || []), t]);
+  const { data } = model, reserved = new Set(data.reserveMovements.filter(m => m.kind === 'use').map(m => m.transactionId)), names = new Map(data.accounts.map(a => [a.id, a.name])), into = new Map(), found = [], old = [], off = offAccounts(data), book = ownBook(data), who = t => t.merchant || t.description;
+  const list = data.transactions.filter(t => free(t) && !reserved.has(t.id)), family = t => isPerson(who(t), people) || book.known(who(t)); for (const t of list) if (t.amount > 0) into.set(t.amount, [...(into.get(t.amount) || []), t]);
   for (const out of list) for (const t of (out.amount < 0 && into.get(-out.amount)) || []) {
-    if (t.accountId === out.accountId || (off.has(t.accountId) && off.has(out.accountId)) || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > BETWEEN || apartKey(out, t) in data.config) continue;
-    const sure = soundsLikeTransfer(said(out)) || soundsLikeTransfer(said(t)) || alike(said(out), said(t)) || alike(said(out), names.get(t.accountId)) || alike(said(t), names.get(out.accountId)) || people.some(n => alike(said(out), n) || alike(said(t), n));
-    if (sure || (t.amount >= MINIMUM && !off.has(t.accountId) && !off.has(out.accountId))) found.push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 10) });
+    if (t.accountId === out.accountId || (off.has(t.accountId) && off.has(out.accountId)) || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > SURE) continue;
+    const sure = soundsLikeTransfer(said(out)) || soundsLikeTransfer(said(t)) || alike(said(out), said(t)) || alike(said(out), names.get(t.accountId)) || alike(said(t), names.get(out.accountId)) || people.some(n => alike(said(out), n) || alike(said(t), n)) || family(out) || family(t);
+    if (sure || (gap(out, t) <= BETWEEN && t.amount >= MINIMUM && !off.has(t.accountId) && !off.has(out.accountId))) (apartKey(out, t) in data.config ? old : found).push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 20) });
   }
-  // Cada movimiento va en una sola pareja: gana la más próxima.
-  const used = new Set(), pairs = found.sort((a, b) => a.score - b.score).filter(p => !used.has(p.out.id) && !used.has(p.into.id) && used.add(p.out.id) && used.add(p.into.id)), shut = p => closed(model, p.out) || closed(model, p.into);
-  const byDate = (a, b) => b.out.bankDate.localeCompare(a.out.bankDate); return { pairs: pairs.filter(p => !shut(p)).sort(byDate), later: pairs.filter(shut).length };
+  // Lo que la app añadió en la otra cuenta para completar un traspaso, cuando el banco también lo trae.
+  const real = new Map(); for (const t of list) if (t.importBatchId && !off.has(t.accountId)) { const key = `${t.accountId} ${t.amount}`; real.set(key, [...(real.get(key) || []), t]); }
+  for (const extra of data.transactions) if (extra.type === 'transfer' && extra.transferId && !extra.importBatchId && extra.status === 'posted') for (const t of real.get(`${extra.accountId} ${extra.amount}`) || []) if (gap(extra, t) <= DOUBLE && !(apartKey(extra, t) in data.config)) found.push({ extra, real: t, sure: gap(extra, t) <= BETWEEN, score: gap(extra, t) + 8 });
+  // Cada movimiento va en un solo sitio: gana lo más próximo.
+  const used = new Set(), ids = p => p.extra ? [p.extra.id, p.real.id] : [p.out.id, p.into.id], shut = p => (p.extra ? [p.extra, p.real, ...legs(model, p.extra)] : [p.out, p.into]).some(t => closed(model, t));
+  const best = all => all.sort((a, b) => a.score - b.score).filter(p => ids(p).every(id => !used.has(id)) && ids(p).every(id => used.add(id))), all = best(found), byDate = (a, b) => (b.out ?? b.real).bankDate.localeCompare((a.out ?? a.real).bankDate), open = all.filter(p => !shut(p)).sort(byDate);
+  const groups = new Map(), left = best(old).filter(p => !shut(p)).sort(byDate); left.flatMap(ids).forEach(id => used.delete(id));
+  // Sin la otra parte solo se mira lo que viene del banco: su texto dice quién es.
+  for (const t of list) if (t.importBatchId && t.type !== 'adjustment' && !used.has(t.id) && !off.has(t.accountId) && !t.incomeRuleId && !t.recurringExpenseId && !closed(model, t) && (family(t) || saysOwn(said(t)))) {
+    const key = ownKey(t.accountId, t.amount, who(t)) || `${t.accountId}:${t.amount < 0 ? '-' : '+'}:`, g = groups.get(key) ?? { key, accountId: t.accountId, name: who(t), list: [], total: 0 }; if (notOwn(key) in data.config) continue; g.list.push(t); g.total += t.amount; groups.set(key, g);
+  }
+  const usable = id => { const a = data.accounts.find(x => x.id === id); return a?.status === 'active' ? id : null; }, checked = (id, date) => data.balanceChecks.some(c => c.accountId === id && c.date >= date);
+  // Si el saldo de la otra cuenta ya se comprobó con el banco después, añadirle algo lo descuadraría: no se propone.
+  for (const g of groups.values()) { g.list.sort((a, b) => b.bankDate.localeCompare(a.bankDate)); g.name = who(g.list[0]); const to = usable(book.place(g.accountId, g.total, g.name)); g.to = to && !checked(to, g.list.at(-1).bankDate) ? to : null; }
+  return { pairs: open.filter(p => p.out), doubles: open.filter(p => p.extra), groups: [...groups.values()].sort((a, b) => b.list.length - a.list.length), left, later: all.filter(shut).length };
 }
 /** Movimientos de otras cuentas que pueden ser la otra parte de este, del más próximo al más lejano. */
 export const otherSides = (model, t) => t.status !== 'posted' ? [] : model.data.transactions.filter(x => free(x) && x.accountId !== t.accountId && x.amount === -t.amount && gap(x, t) <= FAR && !closed(model, x)).sort((a, b) => gap(a, t) - gap(b, t)).slice(0, 8);
@@ -92,8 +115,25 @@ export function turnTransfer(provider, model, t, input) {
 /** Recuerda que esos dos no son el mismo dinero. */
 export const keepApart = ({ data }, a, b) => apartKey(a, b) in data.config ? [] : [change('Config', { id: newId(), key: apartKey(a, b), value: '1' })];
 
-/** Lo decidido al revisar las parejas: une las marcadas y no vuelve a proponer las demás. pairs: [[id, id]]. */
-export function settlePairs(model, pairs, chosen) {
-  const get = id => model.data.transactions.find(t => t.id === id);
-  return pairs.flatMap(([x, y]) => { const a = get(x), b = get(y); return chosen.has(`${x}:${y}`) ? joinPair(model, a, b) : a && b ? keepApart(model, a, b) : []; });
+/** El banco trajo la otra parte de un traspaso que la app ya había completado: ocupa su lugar, y la añadida se borra. */
+export function dropDouble(model, extra, real) {
+  if (!extra?.transferId || extra.importBatchId || !real) throw new AppError('Ese movimiento ha cambiado. Vuelve a abrir la revisión.');
+  usable(model, real); legs(model, extra).forEach(t => assertOpen(model, t.budgetDate)); return [...asTransfer(model, real, extra.transferId), remove('Transactions', extra)];
+}
+/** Otra cuenta vuestra que no se lleva en la app. */
+export const OUTSIDE = 'fuera';
+/** Un movimiento sin su otra parte: se une con ella si estaba en esa cuenta con otra fecha; si no, se añade allí. Con una cuenta que no está en la app, solo deja de ser gasto o ingreso. taken: los que ya se unen con otro. */
+function sendTo(model, t, to, taken) {
+  usable(model, t); if (to === OUTSIDE) { const [first, ...rest] = asTransfer(model, t, null); return [{ ...first, record: { ...first.record, type: 'adjustment' } }, ...rest]; }
+  const other = otherSides(model, t).find(x => x.accountId === to && gap(x, t) <= DOUBLE && !taken.has(x.id)); if (!other) return moveBetween(model, t, to); taken.add(other.id); return joinPair(model, t, other);
+}
+
+/**
+ * Lo decidido en la revisión. pairs: [[id, id]] y chosen, las marcadas. doubles: [[la que sobra, la del banco]] marcadas. sent: Map de movimiento → cuenta (u OUTSIDE).
+ * Lo que se deja sin marcar se vuelve a proponer, salvo que se diga lo contrario: drop: { pairs, doubles, groups } con lo que no hay que enseñar más.
+ */
+export function settlePairs(model, pairs, chosen, { doubles = [], sent = new Map(), drop = null } = {}) {
+  const get = id => model.data.transactions.find(t => t.id === id), picked = pairs.filter(([x, y]) => chosen.has(`${x}:${y}`)), taken = new Set([...picked.flat(), ...doubles.flat()]), apart = [...drop?.pairs ?? [], ...drop?.doubles ?? []].map(([x, y]) => [get(x), get(y)]).filter(([a, b]) => a && b);
+  return [...picked.flatMap(([x, y]) => joinPair(model, get(x), get(y))), ...doubles.flatMap(([x, y]) => dropDouble(model, get(x), get(y))), ...[...sent].flatMap(([id, to]) => taken.has(id) ? [] : sendTo(model, get(id), to, taken.add(id))),
+    ...apart.flatMap(([a, b]) => keepApart(model, a, b)), ...(drop?.groups ?? []).filter(key => !(notOwn(key) in model.data.config)).map(key => change('Config', { id: newId(), key: notOwn(key), value: '1' }))];
 }
