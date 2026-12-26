@@ -33,7 +33,7 @@ export function breakdown(model, index, key, id = null, online = () => false) {
     adjusted: () => [r.adjustments - r.kept, ofType('adjustment', t => !kept(t)).map(t => row(t, t.amount))],
     kept: () => [r.kept, ofType('adjustment', kept).map(t => row(t, t.amount))],
     invested: () => [r.invested, r.invested ? data.transactions.filter(t => investedIn(t, investments) && inside(t.budgetDate)).map(t => row(t, t.amount)) : []],
-    // Lo comprado con intereses, que no sale del dinero del mes.
+    // Lo comprado con la bonificación de la tarjeta, que no sale del dinero del mes.
     funded: () => { const list = data.transactions.filter(t => t.funded && investments.has(t.accountId) && inside(t.budgetDate)).map(t => row(t, t.amount)); return [sum(list, x => x.amount), list]; },
     due: () => [r.committed, due(t => t.type === 'expense')],
     expected: () => [r.expected, due(t => t.type !== 'expense')],

@@ -16,6 +16,7 @@ import { buildBook } from '../import/classify.js';
 import { toRefine, toSort, unsorted } from '../usecases/sorting.js';
 import { firstSalary } from '../usecases/first-salary.js';
 import { strays } from '../usecases/salaries.js';
+import { isReinvested } from '../domain/reinvested.js';
 import { drifts } from '../usecases/origin.js';
 import { misplaced } from '../usecases/misplaced.js';
 import { dueBooks } from '../domain/dues.js';
@@ -74,8 +75,8 @@ export function screen({ provider, user, model, memory }) {
     get misplaced() { return astray ??= misplaced(model); },
     /** Qué se compró por internet, y a qué categorías va cada gasto si está dividido. */
     get net() { return net ??= onlineRule(data); }, online: t => s.net.is(t), shares: t => data.sharesOf(t),
-    /** Un interés que se invierte solo: no cuenta como ingreso. */
-    reinvested: t => model.reinvested.is(t),
+    /** La bonificación de la tarjeta, que se invierte sola: no cuenta como ingreso. */
+    reinvested: isReinvested,
     /** Los viajes, el de cada gasto y los gastos que parecen de alguno. */
     get trips() { return trips ??= tripBook(data.config); }, trip: t => s.trips.of(t), get tripIdeas() { return ideas ??= proposeTrips(model); },
     /** La parte del sueldo de cada persona, lo que hay que asignar y lo que conviene recordar. */

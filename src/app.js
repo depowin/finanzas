@@ -198,7 +198,6 @@ const ACTIONS = {
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
   'account-menu': b => openForm('account-menu', { a: state.data.get('Accounts', b.dataset.id) }),
-  reinvest: b => openForm('reinvest', { id: b.dataset.id }),
   'set-aside': b => openForm('set-aside', { id: b.dataset.id }),
   'bring-back': b => { const { id } = b.dataset; return confirm(`¿Volver a activar «${s.accounts.find(a => a.id === id).name}»? Su saldo y sus movimientos volverán a contar, también en los meses pasados.`) && change(() => bringBack(s.model, id), 'Cuenta activada', true); },
   'order-accounts': () => openForm('order-accounts', {}),
