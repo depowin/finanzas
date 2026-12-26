@@ -23,7 +23,7 @@ import { dueNotes } from './dues.js';
 import { onlineRule } from '../usecases/online.js';
 import { tripBook } from '../domain/trips.js';
 import { proposeTrips } from '../usecases/trips.js';
-import { canSplit, likelyPairs } from '../usecases/transfers.js';
+import { canSplit, likelyPairs, turnInto } from '../usecases/transfers.js';
 
 const PAST = 6, FUTURE = 8;
 export function screen({ provider, user, model, memory }) {
@@ -62,7 +62,7 @@ export function screen({ provider, user, model, memory }) {
     shown: t => (visible.includes(t) ? t : visible.find(x => x.transferId === t.transferId) ?? t).id,
     points: () => [...model.periods.slice(Math.max(0, model.current - PAST), model.current).map((p, k) => ({ name: p.name, end: model.result(Math.max(0, model.current - PAST) + k).total, past: true })), ...shown().slice(0, FUTURE + 1)],
     /** Gastos e ingresos que parecen el mismo dinero en dos cuentas, y si un movimiento unido se puede separar. */
-    get likely() { return pairsFound ??= likelyPairs(model, users.map(u => u.name)); }, canSplit: t => canSplit(provider, model, t),
+    get likely() { return pairsFound ??= likelyPairs(model, users.map(u => u.name)); }, canSplit: t => canSplit(provider, model, t), turn: (t, type) => turnInto(provider, model, t, type),
     /** Sueldos de final de mes que todavía cuentan para su mes, y el que falta si las cuentas empezaron con este mes. */
     get strays() { return paysFound ??= strays(model).list; }, get firstPay() { return firstPay === undefined ? firstPay = firstSalary(model) : firstPay; },
     /** Extractos del mes pasado que faltan en las cuentas de las que se suelen guardar. */

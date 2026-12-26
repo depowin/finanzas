@@ -1,7 +1,7 @@
 // Gastos e ingresos ya guardados que eran dinero entre cuentas propias. Todos los datos son inventados.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/data/memory.js'; import { newId } from '../src/data/schema.js'; import { buildModel, readData } from '../src/domain/model.js'; import { deleteMovement, saveMovement } from '../src/usecases/movements.js'; import { closePeriod } from '../src/usecases/closing.js';
-import { canSplit, joinPair, likelyPairs, moveBetween, otherSides, settlePairs, splitTransfer } from '../src/usecases/transfers.js'; import { importChanges, undoImport } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { contribute, saveReserve } from '../src/usecases/reserves.js'; import { saveRule } from '../src/usecases/planning.js';
+import { canSplit, joinPair, likelyPairs, moveBetween, otherSides, settlePairs, splitTransfer, turnInto, turnTransfer } from '../src/usecases/transfers.js'; import { importChanges, undoImport } from '../src/usecases/importing.js'; import { planImport } from '../src/import/match.js'; import { contribute, saveReserve } from '../src/usecases/reserves.js'; import { saveRule } from '../src/usecases/planning.js';
 
 const eur = c => c * 100;
 async function family(today = '2027-03-17') {
@@ -56,4 +56,19 @@ test('una reserva recupera su dinero y un gasto fijo no vuelve a quedar pendient
   assert.equal(likelyPairs(h.model).pairs.length, 0); assert.equal(h.now.reserved, eur(20)); await h.do(joinPair(h.model, h.one('Con reserva'), h.one('Llega'))); assert.equal(h.now.reserved, eur(100));
   await h.do(saveRule(h.model, 'expense', { id: newId(), name: 'Ahorro fijo', amount: eur(50), frequency: 'monthly', next: '2027-03-15', endDate: null, accountId: h.id('Común'), categoryId: null })); const o = h.now.due[0]; await h.do(saveMovement(h.model, { ...o, id: undefined, amount: eur(50), date: o.expectedDate, posted: true })); assert.equal(h.now.due.length, 0);
   await h.do(moveBetween(h.model, h.one('Ahorro fijo'), h.id('Ahorro'))); assert.deepEqual([h.now.due.length, h.now.expense], [0, 0]); await h.do(deleteMovement(h.model, h.p.getTransactions().find(t => t.description === 'Ahorro fijo').id)); assert.equal(h.p.getTransactions().some(t => t.description === 'Ahorro fijo'), false);
+});
+test('un gasto que acabó entre cuentas con una de inversión pasa a gasto del banco en un solo paso', async () => {
+  const h = await family(); await h.p.save('Accounts', { name: 'Fondo', type: 'investment', openingBalance: eur(1000), openingDate: '2027-02-01', currency: 'EUR', liquid: false, status: 'active' });
+  const turn = (t, more) => turnTransfer(h.p, h.model, t, { type: 'expense', amount: Math.abs(t.amount), accountId: h.id('Común'), date: t.bankDate, budgetDate: t.budgetDate, posted: true, description: t.description, ...more }), legs = text => h.p.getTransactions().filter(t => t.description === text);
+  // Se guardó como gasto en la de inversión, antes de que la app lo impidiera, y al pasarlo a «Entre cuentas» se añadió la otra parte en el banco.
+  await h.p.save('Transactions', { accountId: h.id('Fondo'), bankDate: '2027-03-10', budgetDate: '2027-03-10', status: 'posted', amount: -eur(155), type: 'expense', description: 'Gafas', categoryId: h.cat('Ocio') }); await h.do(moveBetween(h.model, h.one('Gafas'), h.id('Común'))); assert.deepEqual([h.saldo('Fondo'), h.saldo('Común')], [eur(845), eur(5155)]);
+  for (const t of legs('Gafas')) { const x = turnInto(h.p, h.model, t, 'expense'); assert.deepEqual([x.keep.amount, x.accountId, x.refund, x.was.categoryId], [-eur(155), h.id('Común'), false, h.cat('Ocio')]); assert.equal(turnInto(h.p, h.model, t, 'income'), null); }
+  assert.throws(() => turn(legs('Gafas')[0], { accountId: h.id('Fondo') }), /cuenta de inversión/);
+  await h.do(turn(legs('Gafas').find(t => t.amount > 0), { categoryId: h.cat('Ocio') })); const [g, ...none] = legs('Gafas'); assert.deepEqual([none.length, g.type, g.amount, g.transferId, g.categoryId, h.saldo('Fondo'), h.saldo('Común'), h.now.expense, h.now.transit], [0, 'expense', -eur(155), null, h.cat('Ocio'), eur(1000), eur(4845), eur(155), 0]);
+  // Un abono del banco mandado a inversión por error es una devolución: el saldo del banco no cambia.
+  await h.load('Común', [['2027-03-12', 'Abono', eur(40)]], new Map([[0, { what: `t:${h.id('Fondo')}` }]])); const x = turnInto(h.p, h.model, legs('Abono').find(t => t.amount < 0), 'expense'); assert.deepEqual([x.refund, x.accountId], [true, h.id('Común')]);
+  await h.do(turn(legs('Abono').find(t => t.amount < 0), { refund: true })); assert.deepEqual([legs('Abono').length, h.saldo('Común'), h.saldo('Fondo'), h.now.expense], [1, eur(4885), eur(1000), eur(115)]);
+  // Uno anotado a mano sirve para los dos tipos. Dos movimientos de verdad se separan antes.
+  await h.move('Común', eur(60), '2027-03-12', 'A mano', { type: 'transfer', toAccountId: h.id('Fondo') }); assert.equal(turnInto(h.p, h.model, h.one('A mano'), 'income').keep.amount, eur(60)); await h.do(turn(h.one('A mano'))); assert.deepEqual([legs('A mano').length, h.saldo('Común'), h.saldo('Fondo')], [1, eur(4825), eur(1000)]);
+  await h.move('Común', -eur(90), '2027-03-10', 'Sale'); await h.move('Ahorro', eur(90), '2027-03-10', 'Entra'); await h.do(joinPair(h.model, h.one('Sale'), h.one('Entra'))); assert.equal(turnInto(h.p, h.model, h.one('Sale'), 'expense'), null); assert.throws(() => turn(h.one('Sale')), /Sepáralos antes/);
 });

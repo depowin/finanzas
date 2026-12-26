@@ -37,6 +37,7 @@ El disponible puede ser negativo. La app lo muestra; nunca lo cubre sola con aho
   - Se proponen si tienen el mismo importe en dos cuentas y 5 días o menos de diferencia, desde 10 € o si su texto indica que es un traspaso. Nada se une sin marcarlo. Lo descartado no se vuelve a proponer (`Config`, clave `separados:<id>:<id>`).
   - Si la otra parte no está anotada, se añade en la otra cuenta. Si esa cuenta empezó después, su saldo inicial ya lo cuenta: un movimiento importado queda como ajuste, sin tocar la otra cuenta.
   - Se puede separar: cada parte recupera el tipo y la categoría que tenía, y se borra la que la app añadió. La reserva no se vuelve a usar sola.
+  - Si era un gasto o un ingreso, se pasa en un solo paso eligiendo «Gasto» o «Ingreso» en el propio movimiento. Queda la parte que vino del banco, con su importe y su fecha, y se borra la que solo completaba la pareja. Un gasto pasa a una cuenta del banco, nunca a una de inversión; un abono del banco queda como devolución. Antes de guardar se dice cómo cambian los saldos y si ya había uno igual. Si las dos partes son movimientos del banco, primero hay que separarlas.
   - En un mes cerrado no se une ni se separa nada sin reabrirlo.
 - **Devolución:** gasto con signo positivo. Reduce el gasto de su categoría.
 - **Ajuste:** diferencia entre el saldo real y el calculado. Cambia el dinero disponible, pero no los ingresos, los gastos ni el ahorro generado.

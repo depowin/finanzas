@@ -7,8 +7,8 @@ import { formatMoney } from '../domain/money.js';
 import { alike } from '../import/classify.js';
 import { BETWEEN, days, MINIMUM, soundsLikeTransfer } from '../import/match.js';
 import { offAccounts } from '../domain/aside.js';
-import { assertOpen } from './movements.js';
-import { assertActive } from './misplaced.js';
+import { assertOpen, saveMovement } from './movements.js';
+import { assertActive, canSpend } from './misplaced.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record }), remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
 const FAR = 20, said = t => [t.description, t.merchant, t.notes].filter(Boolean).join(' '), money = t => t.type === 'income' || t.type === 'expense' || (t.type === 'adjustment' && Boolean(t.importBatchId));
@@ -70,6 +70,25 @@ export function splitTransfer(provider, model, t) {
 }
 /** Una parte, cuando deja de tener la otra: vuelve a ser lo que era o, si solo completaba la pareja, se borra. */
 export const leftAlone = (provider, t) => { const was = before(provider, t); return was ? change('Transactions', was) : remove('Transactions', t); };
+/**
+ * En qué quedaría un movimiento entre cuentas si en realidad era un gasto o un ingreso. keep: la parte que se conserva, la que vino del banco o ya fue un gasto o ingreso; drop: la que solo completaba la pareja. was: lo que era antes.
+ * accountId: la cuenta que se propone, nunca una de inversión para un gasto. null: no puede ser de ese tipo o las dos partes son movimientos de verdad, y entonces hay que separarlas.
+ */
+export function turnInto(provider, model, t, type) {
+  if (t.type !== 'transfer' || !['income', 'expense'].includes(type)) return null;
+  const list = legs(model, t), real = list.filter(x => before(provider, x)); if (real.length > 1) return null;
+  const keep = real[0] ?? list.find(x => (x.amount > 0) === (type === 'income')) ?? list[0], drop = list.find(x => x !== keep) ?? null; if (type === 'income' && keep.amount < 0) return null;
+  const fits = x => { const a = model.data.accounts.find(o => o.id === x?.accountId); return a?.status === 'active' && (type === 'income' || canSpend(a)); };
+  return { keep, drop, was: real.length ? before(provider, keep) : null, accountId: [keep, drop].find(fits)?.accountId ?? null, refund: type === 'expense' && keep.amount > 0 };
+}
+/** Pasa un movimiento entre cuentas a gasto o ingreso en un solo paso. input: como en saveMovement. El primer cambio es el movimiento que queda. */
+export function turnTransfer(provider, model, t, input) {
+  const turn = turnInto(provider, model, t, input.type); if (!turn) throw new AppError('Son dos movimientos distintos. Sepáralos antes y cambia después cada uno.');
+  const { keep, drop } = turn, same = input.date === (t.bankDate ?? t.expectedDate); if (drop) assertOpen(model, drop.budgetDate);
+  // Lo que no se ha tocado en el formulario conserva la fecha y el texto que esa parte tenía del banco.
+  const own = { date: same ? keep.bankDate ?? keep.expectedDate : input.date, budgetDate: same && input.budgetDate === t.budgetDate ? keep.budgetDate : input.budgetDate, description: input.description === t.description ? keep.description : input.description };
+  const [first, ...rest] = saveMovement(model, { ...input, ...own, id: keep.id }); return [{ ...first, record: { ...first.record, transferId: null } }, ...rest, ...(drop ? [remove('Transactions', drop)] : [])];
+}
 /** Recuerda que esos dos no son el mismo dinero. */
 export const keepApart = ({ data }, a, b) => apartKey(a, b) in data.config ? [] : [change('Config', { id: newId(), key: apartKey(a, b), value: '1' })];
 
