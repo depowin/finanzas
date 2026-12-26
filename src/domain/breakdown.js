@@ -1,6 +1,7 @@
 // De qué se compone cada cifra de un mes: los movimientos o los apuntes de reservas que la suman. Sigue las mismas reglas que ledger.js.
 import { categoryTree } from './categories.js';
 import { sum } from './ledger.js';
+import { tripBook } from './trips.js';
 
 const byDate = (a, b) => b.date.localeCompare(a.date), dayOf = t => t.bankDate || t.expectedDate || t.budgetDate;
 /**
@@ -19,11 +20,14 @@ export function breakdown(model, index, key, id = null, online = () => false) {
   const withReserve = test => uses.filter(m => test(m) && byId.get(m.transactionId).status === 'posted' && inside(byId.get(m.transactionId).budgetDate)).map(m => ({ ...row(byId.get(m.transactionId), m.amount), m }));
   const jar = r.reserves.find(x => x.id === id), limit = r.budgets.find(x => x.categoryId === id), mine = x => tree.within(id, x.categoryId), inRoot = x => tree.root(x.categoryId) === id;
   // De un pago dividido solo cuenta la parte de esas categorías.
-  const some = (list, test, covered) => list.flatMap(t => { const own = data.sharesOf(t, covered(t)).filter(test); return own.length ? [row(t, sum(own, x => -x.amount - x.covered))] : []; }), bought = ofType('expense', online);
+  const some = (list, test, covered) => list.flatMap(t => { const own = data.sharesOf(t, covered(t)).filter(test); return own.length ? [row(t, sum(own, x => -x.amount - x.covered))] : []; }), bought = ofType('expense', online), { of: tripOf } = tripBook(data.config), away = paid(t => tripOf(t)), spentAway = sum(away, x => x.amount);
   const [total, rows] = {
     income: () => [r.income, ofType('income').map(t => row(t, t.amount))],
     expense: () => [r.expense, paid()],
     category: () => [sum(r.spending.filter(x => tree.root(x.categoryId) === id), x => x.amount), some(ofType('expense'), inRoot, () => 0)],
+    // Lo que es para un viaje y lo demás. En un mes cerrado, los dos suman lo que se guardó.
+    trips: () => [spentAway, away],
+    daily: () => [r.expense - spentAway, paid(t => !tripOf(t))],
     online: () => { const list = bought.map(t => row(t, -t.amount)); return [sum(list, x => x.amount), list]; },
     'online-in': () => { const list = some(bought, inRoot, () => 0); return [sum(list, x => x.amount), list]; },
     adjusted: () => [r.adjustments - r.kept, ofType('adjustment', t => !kept(t)).map(t => row(t, t.amount))],

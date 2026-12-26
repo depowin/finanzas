@@ -6,6 +6,7 @@ import { button, money, movementRow, PERIOD, sums } from './common.js';
 import { icon, jar, look, TINT } from './drawings.js';
 import { canListen } from './voice.js';
 import { paperDetail } from './statements.js';
+import { onlyTrip, tripChanges, tripField, tripNear } from './trips.js';
 import { divide, pieces, readPieces } from './split.js';
 import { grouped } from '../domain/accounts.js';
 import { formatMoney, moneyInput, parseMoney } from '../domain/money.js';
@@ -101,7 +102,7 @@ const pickedPays = (f, ids) => new Map(ids.map(id => [id, f.get(`pay-${id}`)]).f
 
 /** Nombre de cada cifra del mes, y las que cuentan solo una parte del movimiento cuando el resto lo paga una reserva. */
 const cat = (s, id) => s.label(id) ?? 'Sin categoría', jarName = (s, id) => s.model.data.reserves.find(r => r.id === id)?.name;
-const FIGURES = { income: 'Ingresos', expense: 'Gastos', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y cuentas sin contar', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
+const FIGURES = { income: 'Ingresos', expense: 'Gastos', daily: 'Gastos del mes', trips: 'Para viajes', category: (s, id) => id ? cat(s, id) : 'Gastos sin categoría', online: 'Compras por internet', 'online-in': (s, id) => `${cat(s, id)}, por internet`, adjusted: 'Ajustes de saldo', kept: 'Cambios de valor y cuentas sin contar', due: 'Comprometido', expected: 'Falta por cobrar', apart: 'Aportado a reservas', 'apart-savings': 'Entre ahorro y reservas', used: 'Pagado con reservas', savings: 'Traído del ahorro', 'jar-in': (s, id) => `Aportado a «${jarName(s, id)}»`, 'jar-out': (s, id) => `Pagado con «${jarName(s, id)}»`, spent: (s, id) => `Gastado en ${cat(s, id)}`, wait: (s, id) => `Pendiente de ${cat(s, id)}`, shift: 'De otro mes' };
 const PARTIAL = new Set(['category', 'online-in', 'due', 'used', 'jar-out', 'spent', 'wait']);
 
 /** Lo escrito en el formulario, como una fila del banco, para proponerle categoría. */
@@ -126,9 +127,11 @@ export const FORMS = {
         <div class="pair both" ${only}><label><span data-for="expense income">Cuenta</span><span data-for="transfer">Desde</span><select name="accountId" required>${options(accountsFor(s, type, from), from ?? usual(s))}</select></label><label data-for="transfer">Hacia<select name="toAccountId">${options(listed(keep(s, to)), to ?? active(s).find(a => a.id !== (from ?? usual(s)))?.id)}</select></label></div>
         ${check('posted', 'Ya está hecho en el banco', virtual || (!planned && (!t || t.status === 'posted')), only)}
         ${check('net', 'Compra por internet', t && s.online(t), html`data-for="expense"`)}
+        ${tripNear(s, t) && tripField(s, t)}
         <details ${only} ${t && !virtual && (t.notes || t.merchant || refund || s.uses.has(t.id)) || (shift && !byItself) || (virtual && t.reserveId) ? 'open' : ''}><summary>Más opciones</summary><div class="more">
           <label>Cuenta para<select name="period">${options(choices, shift)}</select></label>
           ${reserves.length > 0 && html`<label data-for="expense">Pagar con una reserva<select name="reserveId">${options([['', 'No'], ...reserves], virtual ? (t.reserveId && reserveBalance(s.model, t.reserveId) > 0 ? t.reserveId : '') : s.uses.get(t?.id))}</select></label>`}
+          ${!tripNear(s, t) && tripField(s, t)}
           <label data-for="expense">Comercio<input name="merchant" maxlength="120" value="${t?.merchant ?? ''}"></label>
           <label>Notas<input name="notes" maxlength="1000" value="${t?.notes ?? ''}"></label>
           <label class="check" data-for="expense"><input type="checkbox" name="refund" ${refund ? 'checked' : ''}> Es una devolución: reduce el gasto de su categoría</label></div></details>`}`,
@@ -144,10 +147,11 @@ export const FORMS = {
         const [mode, id] = String(f.get('other') ?? '').split(':'), t = { ...before, description: text(f, 'description') || before.description }; if (!id) throw new AppError('Elige la otra cuenta.', { at: 'other' });
         return { changes: mode === 'm' ? joinPair(s.model, t, s.model.data.transactions.find(x => x.id === id)) : moveBetween(s.model, t, id), message: 'Ya no cuenta como ingreso ni gasto', pour: true };
       }
+      if (before && s.model.sealed(before) && onlyTrip(s, f, before)) return { changes: tripChanges(s, f, before), message: 'Viaje guardado' };
       const date = f.get('date'), chosen = f.get('period') ? periodOf(s.model.calendar, f.get('period')) : null, category = s.category(['income', 'expense'].includes(type) ? f.get('categoryId') : null);
       const input = { id: d.id, type, amount: cents(f, 'amount'), refund: f.has('refund') && type === 'expense', accountId: f.get('accountId'), toAccountId: f.get('toAccountId'), date, posted: f.has('posted'), budgetDate: chosen ? budgetDateFor(date, chosen) : date, description: text(f, 'description') || text(f, 'merchant') || category?.name || { expense: 'Gasto', income: 'Ingreso', transfer: '' }[type], categoryId: category?.id ?? null, merchant: type === 'expense' ? text(f, 'merchant') : '', notes: text(f, 'notes'), reserveId: f.get('reserveId'), parts: readPieces(f), incomeRuleId: d.rule?.incomeRuleId, recurringExpenseId: d.rule?.recurringExpenseId, expectedDate: d.rule?.expectedDate };
       const old = d.id && s.find(d.id), same = f.has('twins') && old && old.type === type && old.categoryId !== (category?.id ?? null) ? twins(s.model, old) : [], changes = [...saveMovement(s.model, input), ...recategorize(s.model, same, category?.id ?? null)];
-      if (type === 'expense') changes.push(...markOnline(s.model, changes[0].record, f.has('net')));
+      if (type === 'expense') changes.push(...markOnline(s.model, changes[0].record, f.has('net')), ...tripChanges(s, f, changes[0].record, !old));
       if (old) changes.push(...notedDone(s.model, [old.id]));
       // Un sueldo de final de mes que se deja a propósito en su mes no se vuelve a proponer para el siguiente.
       if (!chosen && ownPeriod(s, f) && !(old && old.budgetDate === date)) changes.push(...keepInMonth(s.model, changes[0].record.id));

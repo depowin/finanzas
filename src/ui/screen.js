@@ -21,6 +21,8 @@ import { dueBooks } from '../domain/dues.js';
 import { toReview } from '../usecases/dues.js';
 import { dueNotes } from './dues.js';
 import { onlineRule } from '../usecases/online.js';
+import { tripBook } from '../domain/trips.js';
+import { proposeTrips } from '../usecases/trips.js';
 import { canSplit, likelyPairs } from '../usecases/transfers.js';
 
 const PAST = 6, FUTURE = 8;
@@ -32,7 +34,7 @@ export function screen({ provider, user, model, memory }) {
   // Lo que solo está en cuentas desactivadas se ve al abrir esas cuentas, no en las listas de cada mes.
   const off = offAccounts(data), sides = t => pairs.get(t.transferId) ?? [t], counts = t => sides(t).some(x => !off.has(x.accountId));
   for (const c of data.categories) same.set(c.name, (same.get(c.name) ?? 0) + 1);
-  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null, noted = null, net = null, books = null, review = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(model.counted, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
+  const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)); let base = null, tried = null, pairsFound = null, book = null, sorting = null, paysFound = null, firstPay, astray = null, noted = null, net = null, trips = null, ideas = null, books = null, review = null; const between = () => new Set(s.likely.pairs.filter(p => p.sure).flatMap(p => [p.out.id, p.into.id])); const run = extra => forecast(model.counted, current, now, { months: 11, extra }), usual = () => base ??= run(null), shown = () => memory.extra ? tried ??= run(memory.extra) : usual();
   const s = {
     ...memory, provider, user, model, users, chart: chart(), canEdit: provider.capabilities.canEdit, accounts: inOrder(model.accounts, data.config), conflicts: provider.conflicts(), damaged: provider.damaged, checks: provider.list('BalanceChecks'), config: data.config, configRows: provider.list('Config'), unbalanced: !current.ok,
     driveUrl: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(provider.documentId)}/edit`,
@@ -69,6 +71,8 @@ export function screen({ provider, user, model, memory }) {
     get misplaced() { return astray ??= misplaced(model); },
     /** Qué se compró por internet, y a qué categorías va cada gasto si está dividido. */
     get net() { return net ??= onlineRule(data); }, online: t => s.net.is(t), shares: t => data.sharesOf(t),
+    /** Los viajes, el de cada gasto y los gastos que parecen de alguno. */
+    get trips() { return trips ??= tripBook(data.config); }, trip: t => s.trips.of(t), get tripIdeas() { return ideas ??= proposeTrips(model); },
     /** La parte del sueldo de cada persona, lo que hay que asignar y lo que conviene recordar. */
     get dues() { return books ??= dueBooks(model); }, get toAssign() { return review ??= toReview(model, s.dues); }, get dueNotes() { return dueNotes(s); },
     /** Lo que se registró solo y nadie ha repasado. */

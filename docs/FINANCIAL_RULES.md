@@ -82,6 +82,11 @@ Límite mensual por categoría o subcategoría, con excepciones para un periodo 
   - Si una reserva paga solo una parte del gasto, cubre primero la categoría principal.
   - Si el importe cambia después, cambia lo demás. Si las partes ya no caben, todo cuenta en la categoría principal hasta que se corrija.
 - **Compras por internet** es una etiqueta, no una categoría: dice dónde se compró, y la categoría dice qué. El gasto no se cuenta dos veces. Su total del mes está en Informes y al abrir «Gastos» en Inicio.
+- **Viajes.** Un viaje tiene nombre y fechas, y es también una etiqueta: cada gasto cuenta en su mes y en su categoría, y la marca dice para qué viaje es. No cambia saldos, presupuestos ni «Disponible hoy». El código está en `domain/trips.js`.
+  - En el resumen de un mes, **Gastos del mes + Para viajes = gastos**. Al marcar uno de un mes cerrado, el cierre no cambia.
+  - El total de un viaje suma todos sus gastos, también lo que pagó una reserva y lo pendiente, y resta las devoluciones.
+  - La app propone los que lo parecen: alojamientos, vuelos y otras reservas hasta 330 días antes, para el primer viaje que viene, y pagos en el extranjero en sus fechas y los 7 días siguientes, porque el banco tarda en cargarlos. Los gastos fijos no se proponen. En los ya guardados, nada se marca sin confirmarlo; lo descartado no se vuelve a proponer para ese viaje.
+  - Al anotar un gasto con fecha dentro de un viaje, el formulario lo trae ya elegido y se puede quitar.
 - El límite de una categoría incluye el gasto de sus subcategorías.
 - Si una subcategoría y su categoría tienen límite, el de la subcategoría está dentro del otro: se vigila aparte, pero no se suma otra vez en los totales ni en la previsión.
 - Dos categorías con el mismo nombre en el mismo sitio no se admiten: se dice cuál es la otra y se pueden unir. Al unirlas, los movimientos, reglas, gastos fijos, límites y subcategorías pasan a la que queda, que conserva su límite si lo tenía.

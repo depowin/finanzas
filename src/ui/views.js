@@ -16,11 +16,12 @@ import { notedView } from './noted.js';
 import { sortingView } from './sorting.js';
 import { statementsView } from './statements.js';
 import { duesView, dueText, dueTitle } from './dues.js';
+import { tripsView, tripText } from './trips.js';
 import { getMode } from './theme.js';
 import { countOf } from './inbox.js';
 import { mailboxSection } from './mailbox.js';
 
-export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['extractos', 'Extractos'], ['presupuestos', 'Presupuestos'], ['cuotas', 'Parte del sueldo'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
+export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['extractos', 'Extractos'], ['presupuestos', 'Presupuestos'], ['viajes', 'Viajes'], ['cuotas', 'Parte del sueldo'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
 /** shared: lo que ha llegado con «Compartir» y espera a que alguien entre. */
@@ -31,7 +32,7 @@ export const link = ({ user, invited, error, busy }) => html`<div class="gate">$
     : html`<p>Si eres la primera persona de la familia, crea el documento. Se guardará en tu Google Drive y nadie más lo verá hasta que lo compartas.</p><button class="btn main" data-do="create" ${busy ? 'disabled' : ''}>Crear documento familiar</button><button class="btn" data-do="pick" ${busy ? 'disabled' : ''}>Elegir uno que ya existe</button>`}
   <button class="link" data-do="out">Salir</button>${busy && html`<p role="status">${busy}</p>`}</div>`;
 
-const version = (s, table, o) => o.deleted ? 'Borrarlo' : o.key?.startsWith(SPLIT) ? `Pago dividido: ${readParts(o.value).map(p => `${s.label(p.categoryId) ?? 'categoría borrada'} ${formatMoney(p.amount)}`).join(', ')}` : dueText(s, o) || [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.label(o.categoryId), o.value].filter(Boolean).join(', ') || 'Versión';
+const version = (s, table, o) => o.deleted ? 'Borrarlo' : o.key?.startsWith(SPLIT) ? `Pago dividido: ${readParts(o.value).map(p => `${s.label(p.categoryId) ?? 'categoría borrada'} ${formatMoney(p.amount)}`).join(', ')}` : tripText(s, o) || dueText(s, o) || [o.name ?? o.description, o.type && table === 'Accounts' ? ACCOUNT_TYPES[o.type] : '', Number.isInteger(o.amount ?? o.openingBalance) ? formatMoney(o.amount ?? o.openingBalance) : '', table === 'Transactions' ? formatDate(o.bankDate || o.expectedDate || o.budgetDate) : '', s.label(o.categoryId), o.value].filter(Boolean).join(', ') || 'Versión';
 export const notices = s => html`${!s.canEdit && html`<p class="why">Puedes consultar los datos, pero no cambiarlos. Pide a quien creó el documento que te comparta la edición en Google Drive.</p>`}
   ${s.conflicts.map(c => html`<section class="why"><h2>Dos cambios a la vez en «${c.options[0].name ?? c.options[0].description ?? 'un dato'}»</h2><p>No se ha perdido ninguno. Elegid con cuál os quedáis.</p>${c.options.map(o => html`<div class="pick"><p>${version(s, c.table, o)} <span class="dim">Guardado por ${s.person(o.updatedBy)}</span></p>${s.canEdit && html`<button type="button" class="btn" data-do="resolve" data-table="${c.table}" data-id="${c.id}" data-commit="${o.commitId}">Quedarme con este</button>`}</div>`)}</section>`)}
   ${s.damaged.length > 0 && html`<p class="why">Hay filas que la app no entiende y no está usando: ${s.damaged.slice(0, 5).map(d => `${d.table}, fila ${d.row}`).join('; ')}${s.damaged.length > 5 ? ` y ${s.damaged.length - 5} más` : ''}. Alguien las cambió a mano. Puedes recuperarlas desde el historial de versiones de Google.</p>`}
@@ -49,8 +50,8 @@ function settingsView(s) {
 }
 /** La parte del sueldo se llama como la categoría de sus pagos. */
 const called = (s, k, t) => k === 'cuotas' ? dueTitle(s) : t;
-const moreView = s => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'extractos', 'presupuestos', 'cuotas', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${called(s, k, t)}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
-export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, anotado: notedView, extractos: statementsView, cuotas: duesView };
+const moreView = s => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'extractos', 'presupuestos', 'viajes', 'cuotas', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${called(s, k, t)}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
+export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, anotado: notedView, extractos: statementsView, cuotas: duesView, viajes: tripsView };
 /** Importar, asignar categorías y repasar lo anotado no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
 const place = view => view === 'importar' || view === 'asignar' || view === 'anotado' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
 

@@ -8,6 +8,7 @@ import { ACCOUNT_ORDER } from '../domain/accounts.js';
 import { isOff } from '../domain/aside.js';
 import { assertActive, assertSpends } from './misplaced.js';
 import { readySplit, setParts } from './split.js';
+import { forgetTrip } from './trips.js';
 
 const change = (table, record) => ({ table, op: record.version ? 'update' : 'create', record });
 const remove = (table, { id, version }) => ({ table, op: 'delete', record: { id, version } });
@@ -57,7 +58,7 @@ export function reserveBalance({ counted }, reserveId, exceptTransaction) { retu
 export function deleteMovement(model, id) {
   const t = model.data.transactions.find(x => x.id === id); if (!t) throw new AppError('Ese movimiento ya no existe.'); assertOpen(model, t.budgetDate);
   const group = sidesOf(model, t); group.forEach(x => assertActive(model, x.accountId));
-  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, []), ...notedDone(model, group.map(x => x.id))];
+  return [...model.data.reserveMovements.filter(m => m.transactionId === id).map(m => remove('ReserveMovements', m)), ...group.map(x => remove('Transactions', x)), ...setParts(model, id, []), ...forgetTrip(model, id), ...notedDone(model, group.map(x => x.id))];
 }
 /** «Esta vez no»: la ocurrencia deja de estar prevista. */
 export const skipOccurrence = o => [{ table: 'Transactions', op: 'discard', record: { accountId: o.accountId, budgetDate: o.budgetDate, expectedDate: o.expectedDate, description: o.description, amount: o.amount, type: o.type, status: 'planned', categoryId: o.categoryId, incomeRuleId: o.incomeRuleId ?? null, recurringExpenseId: o.recurringExpenseId ?? null } }];

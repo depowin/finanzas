@@ -34,6 +34,8 @@ import { newId } from './data/schema.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { monthIn, DUE_FORMS, dueTitle } from './ui/dues.js';
+import { fitTrip, TRIP_FORMS } from './ui/trips.js';
+import { removeTrip } from './usecases/trips.js';
 import { markPaid, pinNew, removeDue, unmarkPaid } from './usecases/dues.js';
 import { settle } from './ui/swipe.js';
 import { shift } from './ui/reorder.js';
@@ -68,7 +70,7 @@ if (self !== top) { document.body.textContent = 'Abre la app directamente en su 
 const slot = key => ({ get: () => { try { return localStorage.getItem(key); } catch { return null; } }, set: x => { try { if (x) localStorage.setItem(key, x); else localStorage.removeItem(key); } catch { /* sin almacenamiento */ } } });
 // account es el correo con el que se entró: Google lo usa para no volver a preguntar la cuenta. No da acceso a nada.
 const remembered = slot('finanzas.documento'), account = slot('finanzas.cuenta');
-Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS);
+Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS, TRIP_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
@@ -214,10 +216,12 @@ const ACTIONS = {
   'sort-moves': b => openForm('sort-moves', { group: findGroup(s, b.dataset.id) }),
   'sort-more': b => { const { show } = memory.sort; show[b.dataset.id] = (show[b.dataset.id] ?? 40) + 40; if (b.dataset.id === 'rest') show.rest = Math.max(show.rest, 40); resort(); },
   'sort-save': () => { const n = pickedGroups(s).reduce((a, [g]) => a + g.list.length, 0); return act(async () => { await state.data.commit(assign(s.model, pickedGroups(s))); memory.sort = freshSorting(); }, n === 1 ? '1 movimiento con su categoría' : `${n} movimientos con su categoría`); },
-  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong], [name=month], [name=icon][type=checkbox])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
+  'usual-subs': () => openForm('usual-subs', {}), 'pick-all': () => { const all = [...document.querySelectorAll('#form :is([name=sub], [name=pair], [name=salary], [name=wrong], [name=month], [name=travel], [name=icon][type=checkbox])')], on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); fit(); },
   'use-list': b => { const f = $('#form'); f.querySelectorAll('[data-asked]').forEach(x => { x.closest('li, label').querySelector('input').value = x.dataset.asked; x.remove(); }); b.closest('.why').remove(); fit(); },
   'budget-list': () => openForm('budget-list', { list: form?.name === 'budget-review' && $('#dlg').open ? form.data.list : '' }),
   salaries: () => openForm('salaries', {}), 'salary-moves': () => openForm('salary-moves', {}), 'first-salary': () => openForm(s.firstPay?.found.length ? 'first-salary' : 'write-salary', {}), 'write-salary': () => openForm('write-salary', {}), 'no-first-salary': () => change(() => noFirstSalary(s.model), 'De acuerdo, no se volverá a proponer'),
+  trip: b => openForm('trip', { id: b.dataset.id }), 'trip-moves': b => openForm('trip-moves', { id: b.dataset.id }), 'trip-review': b => openForm('trip-review', { id: b.dataset.id }),
+  'trip-remove': b => confirm('¿Borrar este viaje? Sus gastos se quedan en su mes, sin la marca.') && change(() => removeTrip(s.model, b.dataset.id), 'Viaje borrado'),
   // Parte del sueldo. En los botones de un mes, id lleva la persona y el primer día del mes.
   due: b => openForm('due', { id: b.dataset.id ?? null }), 'due-month': b => { const [id, from] = b.dataset.id.split(' '); openForm('due-month', { id, from }); }, 'due-payment': b => openForm('due-payment', { tx: b.dataset.id }), 'due-review': () => openForm('due-review', {}), 'due-done': b => openForm('due-done', { id: b.dataset.id }),
   'due-pay': b => {
@@ -288,7 +292,7 @@ function resort(focus) { const y = scrollY; render($('#main'), VIEWS.asignar(s))
 function fit() { const f = $('#form'); if (!f) return; const now = new FormData(f), k = now.get('way') ?? now.get('type'); f.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(k); });
   // Un gasto no sale de una cuenta de inversión: al cambiar de tipo cambian las cuentas que se pueden elegir.
   if (form.name === 'movement' && f.elements.accountId && k && form.kind !== k) { form.kind = k; const list = accountsFor(s, k, form.data.t?.accountId), box = f.elements.accountId, kept = list.some(([id]) => id === box.value); fill(box, list); if (!kept && list[0]?.[0]) box.value = usual(s); }
-  if (form.name === 'movement') { fitPieces(f, k); const box = f.elements.net; if (box && !form.net) box.checked = s.net.guess({ id: form.data.t?.id, description: now.get('description') ?? '', merchant: now.get('merchant') || null, notes: now.get('notes') || null }); }
+  if (form.name === 'movement') { fitPieces(f, k); const box = f.elements.net; if (box && !form.net) box.checked = s.net.guess({ id: form.data.t?.id, description: now.get('description') ?? '', merchant: now.get('merchant') || null, notes: now.get('notes') || null }); fitTrip(s, f, now, !form.trip && !form.data.t && !form.data.due); }
   const twins = $('[data-twins]', f); if (twins) twins.hidden = (now.get('categoryId') || '') === twins.dataset.twins;
   const hint = $('#other-hint', f); if (hint) hint.textContent = otherHint(s, form.data.t, now.get('other'));
   if (form.name === 'budget-review') showTotals(now, f);
@@ -504,7 +508,7 @@ document.addEventListener('change', e => {
   if (t.name === 'type' && t.value !== 'transfer' && f.elements.categoryId && s.category(f.elements.categoryId.value)?.kind !== t.value) { form.chosen = false; setCategory(s, f, null); propose(); }
   // En la revisión de una lista, escribir un importe le pone límite, y vaciarlo se lo quita.
   const what = /^amount-\d+-\d+$/.test(t.name) && f.elements[t.name.replace('amount', 'what')]; if (what) { const typed = Boolean(t.value.trim()); if (typed && what.value === 'none') what.value = 'limit'; if (!typed && ['limit', 'reserve'].includes(what.value)) what.value = 'none'; }
-  if (t.name === 'net') form.net = true;
+  if (t.name === 'net') form.net = true; if (t.name === 'trip') form.trip = true;
   // El último icono elegido manda sobre el que estuviera escrito en el nombre.
   if (form.name === 'category' && t.name === 'icon') { const box = f.elements.name; box.value = splitIcon(box.value).name; }
   if (form.name === 'movement' && t.name === 'period') form.fixed = t.value !== ownPeriod(s, new FormData(f));
