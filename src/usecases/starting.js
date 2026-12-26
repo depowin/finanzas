@@ -31,7 +31,9 @@ export function beginAt(model, statement, made, { date, accountId, investmentId,
   const find = id => model.data.accounts.find(a => a.id === id), account = find(accountId), invest = find(investmentId), check = checkStatement(statement);
   const known = check.ok ? statement.opening + statement.rows.reduce((n, r) => n + (!r.skip && r.date < date ? r.amount : 0), 0) : null;
   const cash = { account, exact: known !== null, opening: typed.cash ?? known ?? (account.openingBalance ? account.openingBalance - posted(made, accountId, account.openingDate) : statement.opening === null && statement.closing !== null ? statement.closing - statement.rows.reduce((n, r) => n + (!r.skip && r.date >= date && r.date <= statement.to ? r.amount : 0), 0) : 0) }, changes = saveAccount(model, { ...account, openingDate: date, openingBalance: cash.opening });
-  if (!invest || invest.openingDate <= date) return { cash, worth: null, changes };
+  // Si el archivo no trae compras ni ventas de antes, la de inversión se queda como está: con otra fecha, las que llegaran después en otro archivo se sumarían a un valor que ya las incluye.
+  const trades = made.some(({ table, record: r }) => table === 'Transactions' && r.accountId === investmentId && r.bankDate < invest?.openingDate);
+  if (!invest || invest.openingDate <= date || (!trades && typeof typed.worth !== 'number')) return { cash, worth: null, changes };
   const had = invest.openingBalance, bought = posted(made, investmentId, invest.openingDate), opening = typed.worth ?? (had && cash.opening ? Math.max(0, had - bought) : 0), gain = had ? had - bought - opening : 0, day = invest.openingDate < model.today ? invest.openingDate : model.today;
   changes.push(...saveAccount(model, { ...invest, openingDate: date, openingBalance: opening }));
   if (gain) changes.push({ table: 'Transactions', op: 'create', record: { id: newId(), accountId: investmentId, bankDate: day, budgetDate: day, description: 'Cambio de valor de las inversiones', amount: gain, type: 'adjustment', status: 'posted' } });

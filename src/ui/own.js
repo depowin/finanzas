@@ -1,6 +1,6 @@
 // Poner en orden el dinero entre cuentas propias: los traspasos claros, de una vez; los dudosos, de uno en uno; y cada cuenta, comparada con el saldo de su banco.
 import { html } from './html.js';
-import { button, money, movementRow } from './common.js';
+import { button, money, movementRow, sums } from './common.js';
 import { icon, TINT } from './drawings.js';
 import { balancesAfter, cents, field, form, passes } from './forms.js';
 import { formatMoney, moneyInput } from '../domain/money.js';
@@ -8,6 +8,7 @@ import { formatDate } from '../domain/dates.js';
 import { AppError } from '../data/errors.js';
 import { OUTSIDE, remember, settlePairs } from '../usecases/transfers.js';
 import { checked, compare } from '../usecases/square.js';
+import { drift, fixDrift, originOf } from '../usecases/origin.js';
 
 const active = s => s.accounts.filter(a => a.status === 'active'), nameOf = (s, id) => s.accounts.find(a => a.id === id)?.name, signed = c => `${c > 0 ? '+' : ''}${formatMoney(c)}`, many = n => n === 1 ? '1 traspaso' : `${n} traspasos`;
 const pairKey = p => `${p.out.id}:${p.into.id}`, clear = s => s.likely.pairs.filter(p => p.sure);
@@ -40,7 +41,21 @@ function decided(s) {
 const effect = (s, changes) => { try { return `${balancesAfter(s, changes)} ${passes(s, changes)}`; } catch (e) { return e.message; } };
 const REASON = { before: n => n === 1 ? 'Otro con este nombre fue a esa cuenta' : `Otros ${n} con este nombre fueron a esa cuenta`, equal: n => n === 1 ? 'Allí hay uno con el mismo importe' : `Allí hay ${n} con los mismos importes`, named: () => 'Su nombre sale en el texto del banco', elsewhere: () => 'Desde otra cuenta, este nombre fue a esa', only: () => 'Es vuestra única otra cuenta' };
 
+const PARTS = { income: 'Ingresos', expense: 'Gastos', in: 'Recibido de otras cuentas vuestras', out: 'Enviado a otras cuentas vuestras', added: 'Traspasos que añadió la app o anotaste tú', bought: 'Compras de valores', sold: 'Ventas de valores', before: 'De cuentas que no estaban en la app', adjusted: 'Ajustes y cambios de valor' };
+/** De qué se compone el saldo, para ver dónde está lo que no encaja. */
+const origin = (s, a, date) => { const o = originOf(s.model, a.id, date); return html`<details class="below" open><summary>De dónde salen los ${formatMoney(o.balance)} de la app</summary>${sums([[`Saldo inicial, el ${formatDate(o.from)}`, o.opening], ...o.parts.map(p => [`${PARTS[p.key]} (${p.count})`, p.amount]), ['Saldo en la app', o.balance, 1]])}</details>`; };
+const driftText = (s, d) => html`<p>El ${formatDate(d.date)} pusiste que en «${d.account.name}» había ${formatMoney(d.stated)}. Al traer movimientos anteriores, la app calcula ahora que ese día había ${formatMoney(d.now)}: ${formatMoney(Math.abs(d.excess))} ${d.excess > 0 ? 'de más' : 'de menos'}.</p>`;
+
 export const OWN_FORMS = {
+  /** Lo importado de antes se sumó a un saldo que ya lo incluía. Se descuenta del saldo inicial. */
+  drift: {
+    open(s, { id }) {
+      const d = drift(s.provider, s.model, id); if (!d) return html`<h2 id="dlg-t">Saldo inicial</h2><p>Ya no hay nada que corregir aquí.</p><div class="acts below">${button('Cerrar', 'close')}</div>`;
+      return form(`Corregir «${d.account.name}»`, html`${driftText(s, d)}<p>${d.account.type === 'investment' ? 'Ese valor ya incluía las compras de antes, y se han vuelto a sumar.' : 'Si el saldo que pusiste era el de tu banco, sobra o falta algo de lo que se trajo después.'} Al corregirlo se cambia el saldo inicial y no se borra ningún movimiento.</p><p class="effect">${effect(s, fixDrift(s.model, d))}</p>`, 'Corregir');
+    },
+    draft: (s, { id }) => ({ id }),
+    save(s, f, { id }) { const d = drift(s.provider, s.model, id); if (!d) throw new AppError('Ya no hay nada que corregir aquí.'); return { changes: fixDrift(s.model, d), message: 'Saldo inicial corregido', pour: true }; }
+  },
   /** Los claros: el mismo importe en las dos cuentas y un texto que lo confirma. Unirlos no cambia ningún saldo. */
   'own-pairs': {
     open(s) {
@@ -93,7 +108,7 @@ export const OWN_FORMS = {
     draft: () => ({})
   },
   square: {
-    open(s, { a }) { const old = s.square?.id === a.id ? s.square : null; return form(a.name, html`${field('Saldo que pone tu banco (€)', 'real', html`inputmode="text" autocomplete="off" placeholder="0,00" required value="${old ? moneyInput(old.real) : ''}"`)}${field('¿De qué día es ese saldo?', 'date', html`type="date" required min="${a.openingDate}" max="${s.model.today}" value="${old?.date ?? s.model.today}"`)}<p class="dim">Vale el de hoy o el saldo final de un extracto.</p>`, 'Comparar'); },
+    open(s, { a }) { const old = s.square?.id === a.id ? s.square : null; return form(a.name, html`${field('Saldo que pone tu banco (€)', 'real', html`inputmode="text" autocomplete="off" placeholder="0,00" required value="${old ? moneyInput(old.real) : ''}"`)}${field('¿De qué día es ese saldo?', 'date', html`type="date" required min="${a.openingDate}" max="${s.model.today}" value="${old?.date ?? s.model.today}"`)}<p class="dim">${a.type === 'investment' ? 'Escribe lo que valen tus inversiones, sin contar el efectivo.' : s.model.reinvested.usual(a.id) ? 'Escribe solo el efectivo. Lo que valen tus inversiones se compara en su propia cuenta.' : 'Vale el de hoy o el saldo final de un extracto.'}</p>`, 'Comparar'); },
     draft: (s, { a }) => ({ id: a.id }),
     save(s, f, { id }) {
       const a = s.accounts.find(x => x.id === id), date = f.get('date'), real = cents(f, 'real'); if (!date || date > s.model.today || date < a.openingDate) throw new AppError(`Elige un día entre el ${formatDate(a.openingDate)} y hoy.`, { at: 'date' });
@@ -102,14 +117,15 @@ export const OWN_FORMS = {
   },
   'square-result': {
     open(s, { a, date, real }) {
-      const r = compare(s.model, a.id, date, real, s.likely), day = date === s.model.today ? 'hoy' : `el ${formatDate(date)}`, own = r.found.some(x => ['double', 'missing'].includes(x.why));
+      const r = compare(s.model, a.id, date, real, s.likely), day = date === s.model.today ? 'hoy' : `el ${formatDate(date)}`, off = drift(s.provider, s.model, a.id), invest = a.type === 'investment', own = r.found.some(x => ['double', 'missing'].includes(x.why));
       if (!r.diff) return form(`${a.name} cuadra`, html`<p>La app y tu banco dicen lo mismo ${day}: ${formatMoney(real)}. Guárdalo como comprobado y, si un día deja de cuadrar, la app solo mirará lo posterior.</p>`, 'Guardar', button('Otra cuenta', 'square-list'));
       const WHY = { double: 'Está dos veces: el banco también lo trajo', twin: x => `Hay otro igual del ${formatDate(x.other.bankDate)}`, adjust: 'Es un ajuste de saldo. Quizá ya no haga falta', added: 'Lo añadió la app para completar un traspaso, y el banco no lo ha traído', manual: 'Anotado a mano. El banco no lo ha traído', missing: x => `Está en «${nameOf(s, x.t.accountId)}» y aquí falta la otra parte`, pending: 'Está como pendiente. ¿Ya se ha hecho?' }, why = x => typeof WHY[x.why] === 'string' ? WHY[x.why] : WHY[x.why](x);
       return html`<h2 id="dlg-t">${a.name} no cuadra</h2><p class="effect below">En la app hay ${formatMoney(Math.abs(r.diff))} ${r.diff > 0 ? 'de más' : 'de menos'} ${day}: ${formatMoney(r.balance)}, y en tu banco, ${formatMoney(real)}.</p>
         ${r.since && html`<p class="below">Cuadraba el ${formatDate(r.since)}, así que el fallo es posterior.</p>`}
-        ${r.found.length > 0 ? html`<h3>${!r.exact ? 'Ninguno lo explica del todo. Mira estos' : r.exact === 1 ? r.found.length > 1 ? 'Cualquiera de estos lo explica justo' : 'Este lo explica justo' : 'Estos dos juntos lo explican justo'}</h3><ul class="rows">${r.found.map(x => movementRow(s, x.t, { id: s.shown(x.t), own: true, about: why(x) }))}</ul>` : html`<p class="below">No veo ningún movimiento sospechoso. ${r.since ? 'Puede faltar alguno del banco: importa el extracto de esos días.' : `Comprueba el saldo inicial: ${formatMoney(a.openingBalance)} el ${formatDate(a.openingDate)}.`}</p>`}
+        ${off && html`<div class="eq below"><h3>${off.excess === r.diff ? 'Esto lo explica justo' : 'Puede venir de aquí'}</h3>${driftText(s, off)}<p>${button('Corregirlo', 'drift', { id: a.id })}</p></div>`}${origin(s, a, date)}${invest && html`<p class="below">La app no conoce las cotizaciones: suma lo que compras y resta lo que vendes. Lo que han subido o bajado se anota con «Ajustar saldo», y va al ahorro.</p>`}
+        ${invest && !r.found.length ? '' : r.found.length > 0 ? html`<h3>${!r.exact ? 'Ninguno lo explica del todo. Mira estos' : r.exact === 1 ? r.found.length > 1 ? 'Cualquiera de estos lo explica justo' : 'Este lo explica justo' : 'Estos dos juntos lo explican justo'}</h3><ul class="rows">${r.found.map(x => movementRow(s, x.t, { id: s.shown(x.t), own: true, about: why(x) }))}</ul>` : html`<p class="below">No veo ningún movimiento sospechoso. ${r.since ? 'Puede faltar alguno del banco: importa el extracto de esos días.' : `Comprueba el saldo inicial: ${formatMoney(a.openingBalance)} el ${formatDate(a.openingDate)}.`}</p>`}
         ${!r.exact && html`<p class="dim below">Para acotarlo, prueba con el saldo final de un extracto anterior.</p>`}
-        <div class="acts below">${own && button('Revisar traspasos', 'own-pairs', {}, 'btn main')}${button('Probar otro día', 'square', { id: a.id })}${button('Otra cuenta', 'square-list')}${button('Cerrar', 'close')}</div>`;
+        <div class="acts below">${own && button('Revisar traspasos', 'own-pairs', {}, 'btn main')}${invest && !off && button('Ajustar saldo', 'balance', { id: a.id }, 'btn main')}${button('Probar otro día', 'square', { id: a.id })}${button('Otra cuenta', 'square-list')}${button('Cerrar', 'close')}</div>`;
     },
     draft: (s, { a, date, real }) => ({ id: a.id, date, real }),
     save: (s, f, { id, date, real }) => ({ changes: [{ table: 'BalanceChecks', op: 'create', record: { accountId: id, date, balance: real } }], message: 'Cuenta comprobada', then: 'square-list' })
