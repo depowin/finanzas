@@ -54,7 +54,7 @@ export function screen({ provider, user, model, memory }) {
     /** La cuenta desactivada por la que un movimiento no se puede cambiar, o undefined. */
     offOf: t => names.get(sides(t).find(x => off.has(x.accountId))?.accountId),
     /** ¿Alguna de las dos partes de un traspaso es de esa cuenta? */
-    touches: (t, id) => sides(t).some(x => x.accountId === id),
+    sidesOf: t => sides(t), touches: (t, id) => sides(t).some(x => x.accountId === id),
     /** Lo que cuenta para otros meses, con los cobros previstos de este mes que son del siguiente. */
     later: () => [...visible.filter(t => t.budgetDate > now.to && counts(t)), ...current.ahead.filter(t => t.virtual)].sort((a, b) => a.budgetDate.localeCompare(b.budgetDate)),
     transfers: () => visible.filter(t => t.transferId && counts(t)).sort((a, b) => b.budgetDate.localeCompare(a.budgetDate)),

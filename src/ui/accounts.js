@@ -29,29 +29,41 @@ const shut = (s, list) => list.length > 0 && html`<details class="purse off"><su
 
 function accountsView(s) {
   const { model } = s, r = model.result(model.current), open = active(s), moves = s.transfers().filter(t => !s.invested(t));
-  return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide"><p class="total"><span>En todas las cuentas</span>${money(total(open))}</p>${hint(s, open)}<div class="purses">${grouped(open).map(g => group(s, g))}${shut(s, s.accounts.filter(isOff))}</div></section>
+  return html`${top('Cuentas', 'Dónde está vuestro dinero', s.canEdit && button('Añadir cuenta', 'account', {}, 'btn main'))}<div class="sheet">${s.notices}${!s.accounts.length ? html`<p class="empty">Todavía no hay cuentas. Añade la primera con el saldo que tenía el día en que queráis empezar.</p>` : html`<div class="grid"><section class="wide">${open.length > 1 ? html`<a class="acc all" href="#cuenta/${TOGETHER}"><span class="tile" style="--t:var(--coral)">${icon('cuentas')}</span><span><b>Todas las cuentas</b><small>Movimientos juntos</small></span>${money(total(open))}${icon('right')}</a>` : html`<p class="total"><span>En todas las cuentas</span>${money(total(open))}</p>`}${hint(s, open)}<div class="purses">${grouped(open).map(g => group(s, g))}${shut(s, s.accounts.filter(isOff))}</div></section>
     <section class="eq"><h2>${r.ok ? 'El saldo cuadra' : 'El saldo no cuadra'}</h2><p class="dim lead">Lo que hay en las cuentas coincide con lo que veis en la estantería.</p>${sums([['Disponible hoy', r.available], ['Comprometido', r.committed], ['Reservas', r.reserved], ['Ahorro acumulado', r.saved], ...(r.shift ? [['De otro mes', r.shift]] : []), ['Dinero total', r.total, 1], ...(r.transit ? [['De ello, en camino entre cuentas', r.transit]] : [])])}</section>
     <section>${head('Entre cuentas propias', s.canEdit && open.length > 1 && button('Pasar dinero', 'add', { kind: 'transfer' }, 'link'))}<p class="dim">No cuentan como ingreso ni como gasto.</p>${pending(s, { loose: false })}${s.canEdit && open.length > 1 && button('Buscar traspasos mal contados', 'own-pairs', {}, 'link')}${moves.length ? html`<ul class="rows">${moves.slice(0, 6).map(t => movementRow(s, t))}</ul>` : html`<p class="empty">Todavía no hay ninguna.</p>`}</section></div>`}</div>`;
 }
 
 const row = (s, t) => movementRow(s, t, { id: s.shown(t), own: true });
-/** Una cuenta: sus meses, del actual hacia atrás, y los pagos que le quedan este mes. De una desactivada, solo los meses en los que hubo algo. */
-const contents = s => { const a = s.accounts.find(x => x.id === s.accountId), off = isOff(a); return { a, off, invest: a.type === 'investment', months: accountHistory(s.model, [a.id]).filter(m => !off || m.list.length).reverse(), due: s.model.result(s.model.current).due.filter(t => t.accountId === a.id) }; };
+/** La dirección #cuenta/todas enseña juntas las cuentas en uso. */
+export const TOGETHER = 'todas';
+/** Una cuenta o todas juntas: sus meses, del actual hacia atrás, y los pagos que le quedan este mes. De una desactivada, solo los meses en los que hubo algo. */
+export function contents(s) {
+  const due = s.model.result(s.model.current).due;
+  if (s.accountId === TOGETHER) {
+    // El dinero que pasa de una a otra sale una sola vez y no suma: el total de todas no cambia.
+    const list = active(s), ids = new Set(list.map(a => a.id)), names = new Map(list.map(a => [a.id, a.name])), inside = t => t.transferId && s.sidesOf(t).length > 1 && s.sidesOf(t).every(x => ids.has(x.accountId)), where = t => t.type === 'transfer' ? '' : names.get(t.accountId) ?? '';
+    const months = accountHistory(s.model, [...ids]).reverse().map(m => ({ ...m, list: m.list.filter(t => !inside(t) || s.shown(t) === t.id) })), first = list.map(a => a.openingDate).sort()[0];
+    return { a: { name: 'Todas las cuentas', openingDate: first }, together: true, off: false, invest: false, months, due, where, worth: t => inside(t) ? 0 : t.amount, row: t => movementRow(s, t, { id: s.shown(t), own: !inside(t), where: where(t) }), count: list.length };
+  }
+  const a = s.accounts.find(x => x.id === s.accountId), off = isOff(a);
+  return { a, off, invest: a.type === 'investment', months: accountHistory(s.model, [a.id]).filter(m => !off || m.list.length).reverse(), due: due.filter(t => t.accountId === a.id), where: () => '', worth: t => t.amount, row: t => row(s, t) };
+}
 /** Lo que va debajo del buscador, que se redibuja al escribir: lo encontrado en toda la cuenta o, sin buscar nada, mes a mes. En las del banco, las compras de valores se resumen en una línea. */
-export function accountMoves(s, { a, invest, months, due } = contents(s)) {
-  if (isSearching(s.within)) return foundView(s, due, months, t => row(s, t));
+export function accountMoves(s, all = contents(s)) {
+  const { a, invest, together, months, due, worth } = all; if (isSearching(s.within)) return foundView(s, all);
   const month = m => {
-    const now = m.index === s.model.current, own = invest ? m.list : m.list.filter(t => !s.invested(t)), aside = invest ? [] : m.list.filter(t => s.invested(t)), sent = sum(aside, t => t.amount);
+    const now = m.index === s.model.current, own = invest ? m.list : m.list.filter(t => !s.invested(t)), aside = invest ? [] : m.list.filter(t => s.invested(t)), sent = sum(aside, worth);
     return html`<section class="month"><div class="closing"><h2>${m.period.name} <small>${m.period.label}</small></h2><p><small>${now ? 'Saldo hoy' : 'Saldo al final'}</small>${money(m.closing)}</p></div>
-      ${m.list.length ? html`<ul class="rows">${aside.length > 0 && html`<li class="mov"><a href="#inversiones"><span class="tile" style="--t:${TINT.investment}">${icon('investment')}</span><span class="what"><span>${sent > 0 ? 'Traído de inversiones' : 'Pasado a inversiones'}</span><small class="dim">${aside.length === 1 ? '1 movimiento' : `${aside.length} movimientos`}, en Inversiones</small></span>${money(sent)}</a></li>`}${own.map(t => row(s, t))}</ul>` : html`<p class="empty">Sin movimientos.</p>`}</section>`;
+      ${m.list.length ? html`<ul class="rows">${aside.length > 0 && html`<li class="mov"><a href="#inversiones"><span class="tile" style="--t:${TINT.investment}">${icon('investment')}</span><span class="what"><span>${together ? 'Inversiones' : sent > 0 ? 'Traído de inversiones' : 'Pasado a inversiones'}</span><small class="dim">${aside.length === 1 ? '1 movimiento' : `${aside.length} movimientos`}, ${together ? 'con lo que ha cambiado su valor' : 'en Inversiones'}</small></span>${money(sent)}</a></li>`}${own.map(all.row)}</ul>` : html`<p class="empty">Sin movimientos.</p>`}</section>`;
   };
-  return html`${due.length > 0 && html`<h2 class="group first-group">Previstos hasta fin de mes</h2><ul class="rows">${due.map(t => movementRow(s, t))}</ul>`}${months.slice(0, s.months).map(month)}
-    ${months.length > s.months ? html`<p class="lead">${button('Ver meses anteriores', 'more-months')}</p>` : html`<p class="dim lead">La cuenta empieza el ${formatDate(a.openingDate)} con ${formatMoney(a.openingBalance)}.</p>`}`;
+  return html`${due.length > 0 && html`<h2 class="group first-group">Previstos hasta fin de mes</h2><ul class="rows">${due.map(t => movementRow(s, t, { where: all.where(t) }))}</ul>`}${months.slice(0, s.months).map(month)}
+    ${months.length > s.months ? html`<p class="lead">${button('Ver meses anteriores', 'more-months')}</p>` : html`<p class="dim lead">${together ? `La primera cuenta empieza el ${formatDate(a.openingDate)}.` : `La cuenta empieza el ${formatDate(a.openingDate)} con ${formatMoney(a.openingBalance)}.`}</p>`}`;
 }
 function accountView(s) {
-  const all = contents(s), { a, off, invest, months, due } = all, back = invest && !off;
-  return html`<a class="back" href="#${back ? 'inversiones' : 'cuentas'}">${icon('left')}${back ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && (off ? button('Volver a activar', 'bring-back', { id: a.id, aria: `Volver a activar ${a.name}` }) : html`<button type="button" class="btn" data-do="account-menu" data-id="${a.id}" aria-haspopup="dialog" aria-label="Opciones de ${a.name}">${icon('mas')}Opciones</button>`))}<div class="sheet">${s.notices}${off && html`<p class="why">Esta cuenta está desactivada. No cuenta en ningún total ni se puede usar, pero conserva todo lo que contiene.</p>`}
-    ${accountFinder(s, due, months)}<div id="moves">${accountMoves(s, all)}</div></div>`;
+  const all = contents(s), { a, off, invest, together } = all, back = invest && !off;
+  return html`<a class="back" href="#${back ? 'inversiones' : 'cuentas'}">${icon('left')}${back ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, together ? `${all.count} cuentas en uso` : about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && !together && (off ? button('Volver a activar', 'bring-back', { id: a.id, aria: `Volver a activar ${a.name}` }) : html`<button type="button" class="btn" data-do="account-menu" data-id="${a.id}" aria-haspopup="dialog" aria-label="Opciones de ${a.name}">${icon('mas')}Opciones</button>`))}<div class="sheet">${s.notices}${off && html`<p class="why">Esta cuenta está desactivada. No cuenta en ningún total ni se puede usar, pero conserva todo lo que contiene.</p>`}
+    ${accountFinder(s, all)}<div id="moves">${accountMoves(s, all)}</div></div>`;
 }
 
 /** Banco e Inversiones, una pestaña al lado de la otra. En pantallas grandes ya están en el menú. */

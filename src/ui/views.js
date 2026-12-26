@@ -1,6 +1,6 @@
 // Entrada, configuración, menús y avisos. Las demás pantallas están en month.js, plan.js y accounts.js.
 import { html } from './html.js';
-import { icon, shelfOfJars } from './drawings.js';
+import { icon, shelfOfJars, TINT } from './drawings.js';
 import { button, edit, salaryText, top } from './common.js';
 import { formatMoney } from '../domain/money.js';
 import { asOf, formatDate } from '../domain/dates.js';
@@ -21,7 +21,14 @@ import { getMode } from './theme.js';
 import { countOf } from './inbox.js';
 import { mailboxSection } from './mailbox.js';
 
-export const SECTIONS = [['inicio', 'Inicio'], ['cuentas', 'Cuentas'], ['movimientos', 'Movimientos'], ['inversiones', 'Inversiones'], ['extractos', 'Extractos'], ['presupuestos', 'Presupuestos'], ['viajes', 'Viajes'], ['cuotas', 'Parte del sueldo'], ['planificacion', 'Planificación'], ['informes', 'Informes'], ['categorias', 'Categorías'], ['configuracion', 'Configuración']];
+/** El menú, por grupos: el mismo orden en el lateral de las pantallas grandes y en «Más». daily: ya está abajo en el móvil. */
+const MENU = [
+  ['', [['inicio', 'Inicio', 'daily'], ['movimientos', 'Movimientos', 'daily'], ['planificacion', 'Planificación', 'daily']]],
+  ['Vuestro dinero', [['cuentas', 'Cuentas'], ['inversiones', 'Inversiones'], ['extractos', 'Extractos'], ['importar', 'Importar del banco']]],
+  ['En qué se va', [['presupuestos', 'Presupuestos'], ['viajes', 'Viajes'], ['cuotas', 'Parte del sueldo'], ['informes', 'Informes']]],
+  ['Ajustes', [['categorias', 'Categorías'], ['configuracion', 'Configuración']]]
+];
+const COLORS = { cuentas: '#7cc7ff', inversiones: '#c3a6ff', extractos: '#ffd84d', importar: '#6fe0a0', presupuestos: '#8be28b', viajes: '#19c3b2', cuotas: '#ff9ad5', informes: '#ffbe5c' };
 const PERIOD_TYPES = { calendarMonth: 'Mes natural', customCycle: 'Ciclo propio', manual: 'Fechas a mano' };
 
 /** shared: lo que ha llegado con «Compartir» y espera a que alguien entre. */
@@ -50,11 +57,11 @@ function settingsView(s) {
 }
 /** La parte del sueldo se llama como la categoría de sus pagos. */
 const called = (s, k, t) => k === 'cuotas' ? dueTitle(s) : t;
-const moreView = s => html`${top('Más')}<div class="sheet"><ul class="set menu">${SECTIONS.filter(([k]) => ['cuentas', 'inversiones', 'extractos', 'presupuestos', 'viajes', 'cuotas', 'categorias', 'informes', 'configuracion'].includes(k)).map(([k, t]) => html`<li><a href="#${k}">${icon(k)}${called(s, k, t)}</a></li>`)}<li><a href="#importar">${icon('importar')}Importar del banco</a></li></ul></div>`;
+const moreView = s => html`${top('Más')}<div class="sheet">${MENU.map(([title, list]) => [title, list.filter(([, , daily]) => !daily)]).filter(([, list]) => list.length).map(([title, list]) => html`<section class="menu"><h2>${title}</h2><ul>${list.map(([k, t]) => html`<li><a href="#${k}"><span class="tile" style="--t:${COLORS[k] ?? TINT.interna}">${icon(k)}</span><span>${called(s, k, t)}</span></a></li>`)}</ul></section>`)}</div>`;
 export const VIEWS = { ...MONTH_VIEWS, ...PLAN_VIEWS, ...ACCOUNT_VIEWS, configuracion: settingsView, mas: moreView, categorias: categoriesView, importar: importView, asignar: sortingView, anotado: notedView, extractos: statementsView, cuotas: duesView, viajes: tripsView };
-/** Importar, asignar categorías y repasar lo anotado no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Inversiones tampoco: es su otra pestaña. */
-const place = view => view === 'importar' || view === 'asignar' || view === 'anotado' ? 'movimientos' : view, below = view => view === 'inversiones' ? 'movimientos' : place(view);
+/** Asignar categorías y repasar lo anotado no tienen sitio propio en el menú: forman parte de Movimientos. Abajo, en el móvil, Importar e Inversiones tampoco. */
+const place = view => view === 'asignar' || view === 'anotado' ? 'movimientos' : view, below = view => view === 'inversiones' || view === 'importar' ? 'movimientos' : place(view);
 
-export const navigation = (view, s) => SECTIONS.map(([k, t]) => html`<a href="#${k}" ${k === place(view) ? html`aria-current="page"` : ''}>${icon(k)}${called(s, k, t)}</a>`);
+export const navigation = (view, s) => MENU.map(([title, list]) => html`<div class="part">${title && html`<p>${title}</p>`}${list.map(([k, t]) => html`<a href="#${k}" ${k === place(view) ? html`aria-current="page"` : ''}>${icon(k)}${called(s, k, t)}</a>`)}</div>`);
 export const tabs = (view, canEdit) => { const at = ['inicio', 'movimientos', 'planificacion'].includes(below(view)) ? below(view) : 'mas', tab = (k, t) => html`<a href="#${k}" ${k === at ? html`aria-current="page"` : ''}>${icon(k)}${t}</a>`; return html`${tab('inicio', 'Inicio')}${tab('movimientos', 'Movimientos')}${canEdit && html`<button type="button" class="add" data-do="add"><span>${icon('plus')}</span>Añadir</button>`}${tab('planificacion', 'Planes')}${tab('mas', 'Más')}`; };
 export const reauth = (email, problem = '') => html`<h2 id="auth-t">Falta el permiso de Google</h2><p>Hace falta para guardar y para traer lo nuevo, y dura más o menos una hora. Continúa con ${email} y seguirás donde estabas, sin perder lo escrito.</p><p class="neg" role="alert" id="auth-error">${problem}</p><div class="acts"><button class="btn main" data-auth="go">Continuar con Google</button><button class="btn" data-auth="no">Ahora no</button></div>`;

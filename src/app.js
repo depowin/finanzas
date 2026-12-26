@@ -25,7 +25,7 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
-import { accountMoves } from './ui/accounts.js';
+import { accountMoves, TOGETHER } from './ui/accounts.js';
 import { freshWithin } from './ui/find.js';
 import { accountsFor, FORMS, fill, hints, iconChoices, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
@@ -105,8 +105,8 @@ function draw(focus) {
   else {
     prepare(); if (id !== memory.accountId) Object.assign(memory, { accountId: id, months: 4, within: freshWithin() });
     // Una cuenta se abre en #cuenta/<id>. Si ya no existe, se vuelve a la lista.
-    const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
-    const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
+    const account = s.accounts.find(a => a.id === id); const together = id === TOGETHER && s.accounts.some(a => a.status === 'active'); if (view === 'cuenta' && !account && !together) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
+    const section = view !== 'cuenta' ? view : account?.type === 'investment' ? 'inversiones' : 'cuentas';
     main.dataset.v = view; render(main, VIEWS[view](s)); render($('#nav'), navigation(section, s)); render($('#tabs'), tabs(section, s.canEdit));
     mount(i => PAGES[view](s, i)); settle(); paintChart(); if (view === 'extractos') audience(); if (view === 'configuracion') askMailbox();
   }
