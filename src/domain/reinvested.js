@@ -22,5 +22,5 @@ export function reinvestRule({ accounts, transactions, categories = [], config =
 }
 /** Los datos como los ven los cálculos: los intereses de esa regla van al ahorro, como un cambio de valor (apart, ver ledger.js). No cambia nada de lo guardado. */
 export function withoutReinvested(data, { is }) {
-  return data.transactions.some(is) ? { ...data, transactions: data.transactions.map(t => is(t) ? { ...t, type: 'adjustment', apart: true } : t) } : data;
+  return data.transactions.some(is) ? { ...data, transactions: data.transactions.map(t => is(t) ? { ...t, type: 'adjustment', apart: true, reinvested: true } : t) } : data;
 }
