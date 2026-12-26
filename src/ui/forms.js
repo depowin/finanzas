@@ -233,6 +233,10 @@ export const FORMS = {
     save: (s, f, d) => ({ changes: saveAccount(s.model, { ...d, name: text(f, 'name'), type: f.get('type'), openingBalance: cents(f, 'openingBalance'), openingDate: f.get('openingDate'), currency: 'EUR', liquid: f.has('liquid'), status: 'active' }), message: 'Cuenta guardada' })
   },
   /** Desactivar una cuenta: cómo quedarán las cifras y qué pasa con lo que aún se cobra o se paga en ella. */
+  'account-menu': {
+    open: (s, { a }) => html`<h2 id="dlg-t">${a.name}</h2><ul class="cards">${[['balance', 'ajustar', 'Ajustar saldo', 'Si no coincide con el de tu banco'], ['account', 'editar', 'Editar', 'Nombre, tipo y saldo inicial'], ['set-aside', 'archivo', 'Desactivar', 'Si ya no la usáis. Conserva sus movimientos']].map(([act, symbol, name, what]) => html`<li>${button(html`<span class="tile" style="--t:${TINT[a.type]}">${icon(symbol)}</span><span>${name}<small class="dim">${what}</small></span>${icon('right')}`, act, { id: a.id }, 'opt')}</li>`)}</ul><div class="acts">${button('Cancelar', 'close')}</div>`,
+    draft: () => ({})
+  },
   'set-aside': {
     open(s, { id }) {
       const a = s.model.accounts.find(x => x.id === id), { income, fixed, planned } = dependents(s.model, id), n = income.length + fixed.length + planned.length, { before, count, months, closed } = asideEffect(s.model, id), loose = s.likely.pairs.filter(p => [p.out, p.into].some(t => t.accountId === id)).length;

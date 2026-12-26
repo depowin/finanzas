@@ -10,6 +10,7 @@ import { sum } from '../domain/ledger.js';
 import { grouped } from '../domain/accounts.js';
 import { isOff } from '../domain/aside.js';
 import { ACCOUNT_TYPES } from './forms.js';
+import { accountFinder, foundView, isSearching } from './find.js';
 
 /** Lo que se dice de una cuenta. En su grupo sobra el tipo: ya lo pone la tapa. */
 const about = (s, a, type = '') => { const last = s.checks.filter(c => c.accountId === a.id).map(c => c.date).sort().at(-1), text = [type, !a.liquid && a.type !== 'investment' && 'no disponible al momento', last && `comprobado el ${shortDate(last)}`].filter(Boolean).join(', '); return text.slice(0, 1).toUpperCase() + text.slice(1); };
@@ -34,17 +35,23 @@ function accountsView(s) {
 }
 
 const row = (s, t) => movementRow(s, t, { id: s.shown(t), own: true });
-/** Todo lo de una cuenta, del mes actual hacia atrás. De una desactivada, solo los meses en los que hubo algo. En las del banco, las compras de valores se resumen en una línea. */
-function accountView(s) {
-  const a = s.accounts.find(x => x.id === s.accountId), invest = a.type === 'investment', off = isOff(a), back = invest && !off, months = accountHistory(s.model, [a.id]).filter(m => !off || m.list.length).reverse(), due = s.model.result(s.model.current).due.filter(t => t.accountId === a.id);
+/** Una cuenta: sus meses, del actual hacia atrás, y los pagos que le quedan este mes. De una desactivada, solo los meses en los que hubo algo. */
+const contents = s => { const a = s.accounts.find(x => x.id === s.accountId), off = isOff(a); return { a, off, invest: a.type === 'investment', months: accountHistory(s.model, [a.id]).filter(m => !off || m.list.length).reverse(), due: s.model.result(s.model.current).due.filter(t => t.accountId === a.id) }; };
+/** Lo que va debajo del buscador, que se redibuja al escribir: lo encontrado en toda la cuenta o, sin buscar nada, mes a mes. En las del banco, las compras de valores se resumen en una línea. */
+export function accountMoves(s, { a, invest, months, due } = contents(s)) {
+  if (isSearching(s.within)) return foundView(s, due, months, t => row(s, t));
   const month = m => {
     const now = m.index === s.model.current, own = invest ? m.list : m.list.filter(t => !s.invested(t)), aside = invest ? [] : m.list.filter(t => s.invested(t)), sent = sum(aside, t => t.amount);
     return html`<section class="month"><div class="closing"><h2>${m.period.name} <small>${m.period.label}</small></h2><p><small>${now ? 'Saldo hoy' : 'Saldo al final'}</small>${money(m.closing)}</p></div>
       ${m.list.length ? html`<ul class="rows">${aside.length > 0 && html`<li class="mov"><a href="#inversiones"><span class="tile" style="--t:${TINT.investment}">${icon('investment')}</span><span class="what"><span>${sent > 0 ? 'Traído de inversiones' : 'Pasado a inversiones'}</span><small class="dim">${aside.length === 1 ? '1 movimiento' : `${aside.length} movimientos`}, en Inversiones</small></span>${money(sent)}</a></li>`}${own.map(t => row(s, t))}</ul>` : html`<p class="empty">Sin movimientos.</p>`}</section>`;
   };
-  return html`<a class="back" href="#${back ? 'inversiones' : 'cuentas'}">${icon('left')}${back ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && (off ? button('Volver a activar', 'bring-back', { id: a.id, aria: `Volver a activar ${a.name}` }) : html`${button('Ajustar saldo', 'balance', { id: a.id })}${button('Editar', 'account', { id: a.id, aria: `Editar ${a.name}` })}${button('Desactivar', 'set-aside', { id: a.id, aria: `Desactivar ${a.name}` })}`))}<div class="sheet">${s.notices}${off && html`<p class="why">Esta cuenta está desactivada. No cuenta en ningún total ni se puede usar, pero conserva todo lo que contiene.</p>`}
-    ${due.length > 0 && html`<h2 class="group first-group">Previstos hasta fin de mes</h2><ul class="rows">${due.map(t => movementRow(s, t))}</ul>`}${months.slice(0, s.months).map(month)}
-    ${months.length > s.months ? html`<p class="lead">${button('Ver meses anteriores', 'more-months')}</p>` : html`<p class="dim lead">La cuenta empieza el ${formatDate(a.openingDate)} con ${formatMoney(a.openingBalance)}.</p>`}</div>`;
+  return html`${due.length > 0 && html`<h2 class="group first-group">Previstos hasta fin de mes</h2><ul class="rows">${due.map(t => movementRow(s, t))}</ul>`}${months.slice(0, s.months).map(month)}
+    ${months.length > s.months ? html`<p class="lead">${button('Ver meses anteriores', 'more-months')}</p>` : html`<p class="dim lead">La cuenta empieza el ${formatDate(a.openingDate)} con ${formatMoney(a.openingBalance)}.</p>`}`;
+}
+function accountView(s) {
+  const all = contents(s), { a, off, invest, months, due } = all, back = invest && !off;
+  return html`<a class="back" href="#${back ? 'inversiones' : 'cuentas'}">${icon('left')}${back ? 'Inversiones' : 'Cuentas'}</a>${top(a.name, about(s, a, ACCOUNT_TYPES[a.type]), s.canEdit && (off ? button('Volver a activar', 'bring-back', { id: a.id, aria: `Volver a activar ${a.name}` }) : html`<button type="button" class="btn" data-do="account-menu" data-id="${a.id}" aria-haspopup="dialog" aria-label="Opciones de ${a.name}">${icon('mas')}Opciones</button>`))}<div class="sheet">${s.notices}${off && html`<p class="why">Esta cuenta está desactivada. No cuenta en ningún total ni se puede usar, pero conserva todo lo que contiene.</p>`}
+    ${accountFinder(s, due, months)}<div id="moves">${accountMoves(s, all)}</div></div>`;
 }
 
 /** Banco e Inversiones, una pestaña al lado de la otra. En pantallas grandes ya están en el menú. */

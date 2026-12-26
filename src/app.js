@@ -25,6 +25,8 @@ import { pour, still } from './ui/water.js';
 import { go, mount, pagerIndex, repaint, setPagerIndex } from './ui/pager.js';
 import { drawChart } from './ui/chart.js';
 import { PAGES, freeLevel } from './ui/month.js';
+import { accountMoves } from './ui/accounts.js';
+import { freshWithin } from './ui/find.js';
 import { accountsFor, FORMS, fill, hints, iconChoices, movementText, otherHint, ownPeriod, periodChoices, periodHint, reviewTotals, usual } from './ui/forms.js';
 import { pickCategory, setCategory } from './ui/picker.js';
 import { addPiece, fitPieces, pieceCategory, removePiece, setPiece } from './ui/split.js';
@@ -74,7 +76,7 @@ Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS, TRIP_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, within: freshWithin(), tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, voice = null, gathering = false, later = false; const box = globalThis.NoteBox, who = newId();
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -101,7 +103,7 @@ function draw(focus) {
   document.body.classList.toggle('outside', !inside);
   if (!inside) { s = null; render(main, state.user ? link(state) : gate({ ...state, account: account.get(), keeps: keeps() })); }
   else {
-    prepare(); if (id !== memory.accountId) Object.assign(memory, { accountId: id, months: 4 });
+    prepare(); if (id !== memory.accountId) Object.assign(memory, { accountId: id, months: 4, within: freshWithin() });
     // Una cuenta se abre en #cuenta/<id>. Si ya no existe, se vuelve a la lista.
     const account = s.accounts.find(a => a.id === id); if (view === 'cuenta' && !account) { view = 'cuentas'; history.replaceState(null, '', '#cuentas'); }
     const section = view !== 'cuenta' ? view : account.type === 'investment' ? 'inversiones' : 'cuentas';
@@ -187,6 +189,7 @@ const ACTIONS = {
   'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
+  'account-menu': b => openForm('account-menu', { a: state.data.get('Accounts', b.dataset.id) }),
   'set-aside': b => openForm('set-aside', { id: b.dataset.id }),
   'bring-back': b => { const { id } = b.dataset; return confirm(`¿Volver a activar «${s.accounts.find(a => a.id === id).name}»? Su saldo y sus movimientos volverán a contar, también en los meses pasados.`) && change(() => bringBack(s.model, id), 'Cuenta activada', true); },
   'order-accounts': () => openForm('order-accounts', {}),
@@ -249,6 +252,7 @@ const ACTIONS = {
   paper: b => openForm('paper', { id: b.dataset.id }),
   'paper-remove': b => { const x = savedStatements(s.config).find(o => o.hash === b.dataset.id); return x && confirm(`¿Quitar «${x.name}»? El PDF irá a la papelera de Drive y los movimientos se quedan como están.`) && act(async () => { await drive.trash(x.file); await state.data.commit(forgetStatement(s.model, x.hash)); }, 'Extracto quitado'); },
   // Cada vez trae más: una cuenta con años de historial no obliga a tocarlo muchas veces.
+  'more-found': () => { memory.within.limit += 200; refind(); },
   'more-months': () => { memory.months += Math.max(6, memory.months); keepScroll(); },
   nosim: () => { memory.extra = null; keepScroll(); },
   dictate, 'drop-shared': async () => { await discard(); state.shared = []; draw(); say('Descartado'); },
@@ -273,6 +277,9 @@ const ACTIONS = {
 };
 /** Paso de entrada: muestra espera y error en la propia pantalla. */
 async function step(fn, busy) { state.error = ''; if (busy) { state.busy = busy; draw(); } try { await fn(); state.busy = ''; draw(true); } catch (e) { state.busy = ''; if (e instanceof SessionError) state.user = null; state.error = explain(e); draw(); } if (state.data) { await receive(); collect(); } }
+/** Busca en la cuenta abierta o, si no hay ninguna, en Movimientos. Solo se redibuja la lista, para no perder el teclado. */
+function seek(change) { if (view !== 'cuenta') { Object.assign(memory, change); return repaint(); } memory.within = { ...memory.within, ...change, limit: freshWithin().limit }; refind(); }
+const refind = () => render($('#moves'), accountMoves(s));
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
 function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null, seen: viewOf(state.data) }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
@@ -472,11 +479,11 @@ document.addEventListener('click', async e => {
   if (b.dataset.modo !== undefined) { setMode(b.dataset.modo); return keepScroll(); }
   if (b.dataset.go) return go(+b.dataset.go);
   if (b.dataset.layer) { const k = b.dataset.layer; memory.open = memory.open === k ? '' : k; repaint(); return $(`.page:not([inert]) [data-layer="${k}"]`).focus({ preventScroll: true }); }
-  if (b.dataset.filter) { memory.filter = b.dataset.filter; document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b)); return repaint(); }
+  if (b.dataset.filter) { document.querySelectorAll('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b)); return seek({ filter: b.dataset.filter }); }
   const action = Object.hasOwn(ACTIONS, b.dataset.do ?? '') && ACTIONS[b.dataset.do]; if (!action) return;
   try { await action(b); } catch (err) { say(explain(err)); if (state.data) keepScroll(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { memory.query = e.target.value; repaint(); } if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (form?.name === 'movement' && /^(part-)?amount/.test(e.target.name) && e.target.form?.id === 'form') { settled(); fitPieces(e.target.form, new FormData(e.target.form).get('type')); } if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); if (form?.name === 'category' && e.target.name === 'name') render($('#icons'), iconChoices(e.target.value, new FormData(e.target.form).get('icon'))); });
+document.addEventListener('input', e => { if (e.target.id === 'q') seek({ query: e.target.value }); if (form && e.target.name === 'description' && e.target.form?.id === 'form') propose(); if (form?.name === 'movement' && /^(part-)?amount/.test(e.target.name) && e.target.form?.id === 'form') { settled(); fitPieces(e.target.form, new FormData(e.target.form).get('type')); } if (['write-salary', 'salaries'].includes(form?.name) && e.target.form?.id === 'form') fit(); if (form?.name === 'category' && e.target.name === 'name') render($('#icons'), iconChoices(e.target.value, new FormData(e.target.form).get('icon'))); });
 // Las tarjetas de Categorías que están abiertas siguen abiertas al volver a dibujar.
 document.addEventListener('toggle', e => { const paper = memory.arch?.items[e.target.dataset?.paper]; if (paper && e.target.isConnected) paper.open = e.target.open; const id = e.target.dataset?.fold; if (id && e.target.isConnected) memory.folds[e.target.open ? 'add' : 'delete'](id); if (e.target.matches?.('.sorting details') && e.target.isConnected) memory.sort.show.rest = e.target.open ? memory.sort.show.rest ?? 40 : undefined; }, true);
 document.addEventListener('change', e => {

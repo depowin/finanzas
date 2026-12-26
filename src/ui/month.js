@@ -4,6 +4,7 @@ import { bills, icon, jar, look, newJar, pig, shelfOfJars } from './drawings.js'
 import { button, head, money, movementRow, pending, short, sums, top, euros } from './common.js';
 import { monthBar, pager } from './pager.js';
 import { formatMoney } from '../domain/money.js';
+import { isSearching, matcher, monthFinder } from './find.js';
 import { investmentsPage, sides } from './accounts.js';
 import { nextToClose } from '../usecases/closing.js';
 import { breakdown } from '../domain/breakdown.js';
@@ -53,15 +54,13 @@ function homePage(s, i) {
       : html`<section>${head('Gastos más altos')}${spent.length ? html`<ul class="rows">${spent.map(t => movementRow(s, t))}</ul>` : empty('Este mes no tiene gastos.')}</section>`}</div></div>`;
 }
 
-const FILTERS = [['todos', 'Todos'], ['income', 'Ingresos'], ['expense', 'Gastos'], ['internet', 'Por internet'], ['viajes', 'De viaje'], ['transfer', 'Entre cuentas'], ['pending', 'Pendientes']];
-const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function movementsPage(s, i) {
-  const q = plain(s.query), now = i === s.model.current, date = t => t.bankDate || t.expectedDate || t.budgetDate;
-  const show = t => !s.invested(t) && (s.filter === 'todos' || (s.filter === 'pending' ? t.status !== 'posted' : s.filter === 'internet' ? s.online(t) : s.filter === 'viajes' ? s.trip(t) : t.type === s.filter)) && (!q || plain([t.description, t.merchant, t.notes, s.trip(t)?.name, ...s.shares(t).map(x => s.label(x.categoryId)), t.type === 'transfer' ? s.transferText(t) : '', formatMoney(Math.abs(t.amount))].filter(Boolean).join(' ')).includes(q));
+  const now = i === s.model.current, date = t => t.bankDate || t.expectedDate || t.budgetDate;
+  const fits = matcher(s, s), show = t => !s.invested(t) && fits(t);
   const all = s.movements(i), posted = all.filter(t => t.status === 'posted' && show(t)).sort((a, b) => date(b).localeCompare(date(a)) || b.updatedAt.localeCompare(a.updatedAt));
   const waiting = now ? [...s.model.result(i).due, ...all.filter(t => t.type === 'transfer' && t.status !== 'posted')].filter(show).sort((a, b) => date(a).localeCompare(date(b))) : [], later = now ? s.later().filter(show) : [];
   const group = (title, list) => list.length > 0 && html`<h2 class="group">${title}</h2><ul class="rows">${list.map(t => movementRow(s, t))}</ul>`;
-  if (!posted.length && !waiting.length && !later.length) return q || s.filter !== 'todos' ? empty('Ningún movimiento de este mes coincide. Prueba con otro texto o elige «Todos».') : empty(now ? 'Todavía no hay movimientos este mes. Pulsa «Añadir» para anotar el primero.' : 'Este mes no tiene movimientos.');
+  if (!posted.length && !waiting.length && !later.length) return isSearching(s) ? empty('Ningún movimiento de este mes coincide. Prueba con otro texto o elige «Todos».') : empty(now ? 'Todavía no hay movimientos este mes. Pulsa «Añadir» para anotar el primero.' : 'Este mes no tiene movimientos.');
   return html`${group('Previstos', waiting)}${group('Contabilizados', posted)}${group('Para otros meses', later)}`;
 }
 
@@ -87,6 +86,6 @@ export const MONTH_VIEWS = {
     const { data } = s.model, begun = data.incomeRules.length && data.recurringExpenses.length && data.reserves.length;
     return html`<div class="top desk"><h1>Inicio</h1><div class="acts">${add(s)}</div></div>${s.notices}${pending(s)}${monthBar(s.model.periods)}${pager(s.model.periods)}<section class="sheet">${!begun && s.canEdit && html`<div class="block">${start(s)}</div>`}${head('Evolución prevista del dinero total')}${s.chart}</section>`;
   },
-  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${sides(s, 'movimientos')}${s.notices}${pending(s)}${monthBar(s.model.periods)}<div class="sheet"><div class="find"><input id="q" type="search" placeholder="Buscar por texto, categoría o importe" aria-label="Buscar movimientos" value="${s.query}"><div class="chips">${FILTERS.filter(([k]) => k !== 'viajes' || s.trips.list.length).map(([k, t]) => html`<button type="button" data-filter="${k}" aria-pressed="${s.filter === k}">${t}</button>`)}</div></div>${pager(s.model.periods)}</div>`,
+  movimientos: s => html`${top('Movimientos', '', s.canEdit && html`<a class="btn" href="#importar">Importar</a>${add(s)}`)}${sides(s, 'movimientos')}${s.notices}${pending(s)}${monthBar(s.model.periods)}<div class="sheet">${monthFinder(s)}${pager(s.model.periods)}</div>`,
   presupuestos: s => html`${top('Presupuestos')}${s.notices}${monthBar(s.model.periods)}<div class="sheet">${pager(s.model.periods)}</div>`
 };
