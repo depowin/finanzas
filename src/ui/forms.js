@@ -17,7 +17,7 @@ import { snapshot } from '../domain/closing.js';
 import { AppError } from '../data/errors.js';
 import { newId } from '../data/schema.js';
 import { budgetDateFor, checkBalance, orderAccounts, reserveBalance, saveAccount, saveMovement } from '../usecases/movements.js';
-import { canSplit, joinPair, missingSide, moveBetween, otherSides, OUTSIDE, settlePairs, turnTransfer } from '../usecases/transfers.js';
+import { canSplit, joinPair, missingSide, moveBetween, otherSides, turnTransfer } from '../usecases/transfers.js';
 import { contribute, release, saveReserve, useSavings } from '../usecases/reserves.js';
 import { nextDate, saveBudget, saveManualPeriod, savePeriodType, saveRule } from '../usecases/planning.js';
 import { addSubs, recategorize, saveCategory, twins, usualSubs } from '../usecases/categories.js';
@@ -45,7 +45,7 @@ export const select = (label, name, list, value) => html`<label>${label}<select 
 const amountField = (label, name, cents, required = true) => field(label, name, html`inputmode="text" autocomplete="off" placeholder="0,00" ${required ? 'required' : ''} value="${cents === null || cents === undefined ? '' : moneyInput(cents)}"`);
 export const check = (name, label, on, attrs = '', own = '') => html`<label class="check" ${attrs}><input type="checkbox" name="${name}" ${own} ${on ? 'checked' : ''}> ${label}</label>`;
 export const form = (title, body, save = 'Guardar', extra = '') => html`<h2 id="dlg-t">${title}</h2><form id="form">${body}<p class="neg" role="alert" id="form-error"></p><div class="acts"><button class="btn main">${save}</button><button type="button" class="btn" data-do="close">Cancelar</button>${extra}</div></form>`;
-const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); if (!t && empty !== undefined) return empty; const c = parseMoney(t); if (c === null) throw new AppError('Escribe el importe como 1234,56.', { at: name }); return c; };
+export const cents = (f, name, empty) => { const t = String(f.get(name) ?? '').trim(); if (!t && empty !== undefined) return empty; const c = parseMoney(t); if (c === null) throw new AppError('Escribe el importe como 1234,56.', { at: name }); return c; };
 export const text = (f, name) => String(f.get(name) ?? '').trim();
 const chosen = f => { const id = f.get('categoryId'); if (!id) throw new AppError('Elige una categoría.', { at: 'categoryId' }); return id; };
 const active = s => s.accounts.filter(a => a.status === 'active');
@@ -101,14 +101,6 @@ function reviewed(f, blocks) {
 }
 /** Límite de cada categoría mientras se revisa, { before, after }; null si algún importe está a medias. */
 export function reviewTotals(s, f, blocks) { try { return reviewed(f, blocks).map(b => rootLimit(s.model, b)); } catch { return null; } }
-
-/** Lo elegido en la revisión de dinero entre cuentas: cuántos traspasos son y los cambios que hay que guardar. */
-function ownChanges(s, f, { pairs, left, doubles, groups }) {
-  const chosen = new Set(f.getAll('pair')), twice = new Set(f.getAll('double')), one = new Set(f.getAll('one')), key = p => p.join(':'), dup = doubles.filter(p => twice.has(key(p))), sent = new Map(), rest = [];
-  groups.forEach((g, i) => { const to = f.get(`to-${i}`), ids = g.ids.length > 1 ? g.ids.filter(id => one.has(id)) : g.ids; if (!to) rest.push(g.key); else for (const id of ids) sent.set(id, to); });
-  const drop = f.has('drop') ? { pairs: pairs.filter(p => !chosen.has(key(p))), doubles: doubles.filter(p => !twice.has(key(p))), groups: rest } : null;
-  return { n: chosen.size + dup.length + sent.size, changes: () => settlePairs(s.model, [...pairs, ...left], chosen, { doubles: dup, sent, drop }) };
-}
 
 const firstDone = () => html`<h2 id="dlg-t">Sueldo con el que empezó el mes</h2><p>Ya está anotado.</p><div class="acts">${button('Cerrar', 'close')}</div>`;
 const startsWith = x => `${x.period.name} se empieza con el sueldo que entró a finales del mes anterior.`;
@@ -189,26 +181,6 @@ export const FORMS = {
     draft: () => ({}),
     save(s, f) { const ids = f.getAll('wrong'); if (!ids.length) throw new AppError('Marca los gastos que quieres pasar.'); return { changes: moveExpenses(s.model, ids, f.get('accountId')), message: ids.length === 1 ? '1 gasto cambiado de cuenta' : `${ids.length} gastos cambiados de cuenta` }; }
   },
-  /** Dinero entre cuentas propias que cuenta como gasto o ingreso, o dos veces. Todo se decide aquí de una vez y nada cambia hasta guardar. */
-  'own-pairs': {
-    open(s) {
-      const { pairs, doubles, groups, left, later } = s.likely, name = id => s.accounts.find(a => a.id === id)?.name, side = t => html`<small class="dim">${name(t.accountId)}: ${formatDate(t.bankDate)}, ${t.description}</small>`, some = pairs.length + doubles.length + groups.length;
-      const row = p => html`<li class="imp"><label class="check"><input type="checkbox" name="pair" value="${p.out.id}:${p.into.id}" ${p.sure && !left.includes(p) ? 'checked' : ''}><span class="what"><span>De ${name(p.out.accountId)} a ${name(p.into.accountId)}</span>${side(p.out)}${side(p.into)}</span></label>${money(p.into.amount)}</li>`, [certain, doubtful] = [true, false].map(sure => pairs.filter(p => p.sure === sure).map(row));
-      const group = (g, i) => html`<li class="imp"><div class="check"><span class="what"><span>${g.name}</span><small class="dim">${g.list.length === 1 ? `1 movimiento, ${formatDate(g.list[0].bankDate)}` : `${g.list.length} movimientos`}, en «${name(g.accountId)}»</small></span></div>${money(g.total)}<select name="to-${i}" aria-label="${g.total < 0 ? '¿A qué cuenta fue?' : '¿De qué cuenta vino?'} ${g.name}">${options([['', g.total < 0 ? '¿A qué cuenta fue?' : '¿De qué cuenta vino?'], ...listed(active(s).filter(a => a.id !== g.accountId)), [OUTSIDE, 'Otra cuenta vuestra que no está en la app']], g.to ?? '')}</select>
-        ${g.list.length > 1 && html`<details class="linked"><summary>Ver los ${g.list.length}</summary>${g.list.map(t => html`<label class="check"><input type="checkbox" name="one" value="${t.id}" checked><span>${formatDate(t.bankDate)}, ${signed(t.amount)}</span></label>`)}</details>`}</li>`;
-      const closed = later > 0 && html`<p class="note-line">${later === 1 ? 'Hay otro en un mes cerrado' : `Hay otros ${later} en meses cerrados`}. Para corregir${later === 1 ? 'lo' : 'los'}, reabre el mes en Informes.</p>`;
-      const again = left.length > 0 && html`<details class="after"><summary>Los que dejasteis sin unir (${left.length})</summary><p class="dim">Coinciden en importe y casi en fecha. Marca los que sí sean el mismo dinero.</p><ul class="rows">${left.map(row)}</ul></details>`;
-      if (!some && !left.length) return html`<h2 id="dlg-t">Dinero entre vuestras cuentas</h2><p>No hay ningún gasto ni ingreso que parezca dinero entre cuentas. Si conoces uno, ábrelo en Movimientos y elige «Entre cuentas»: la app buscará los demás con ese nombre.</p>${closed}<div class="acts">${button('Cerrar', 'close')}</div>`;
-      return form('Dinero entre vuestras cuentas', html`<p>Lo que confirmes aquí deja de contar como gasto y como ingreso.</p>${certain.length > 0 && html`<h3>Están en las dos cuentas</h3><p class="dim">Se unen y los saldos no cambian.</p><ul class="rows">${certain}</ul>`}
-        ${doubles.length > 0 && html`<h3>Están contados dos veces</h3><p class="dim">La app añadió esta parte para completar un traspaso y el banco también la trajo. Los marcados se quedan solo con la del banco.</p><ul class="rows">${doubles.map(p => html`<li class="imp"><label class="check"><input type="checkbox" name="double" value="${p.extra.id}:${p.real.id}" ${p.sure ? 'checked' : ''}><span class="what"><span>${name(p.real.accountId)}</span><small class="dim">Del banco: ${formatDate(p.real.bankDate)}, ${p.real.description}</small><small class="dim">Añadido: ${formatDate(p.extra.bankDate)}, ${p.extra.description}</small></span></label>${money(p.real.amount)}</li>`)}</ul>`}
-        ${groups.length > 0 && html`<h3>Solo están en una cuenta</h3><p class="dim">Por el nombre parecen vuestros. Elige la otra cuenta y vale para todos los de ese nombre. Si allí falta, se añade y su saldo cambia. Los que no lo sean, déjalos sin elegir.</p><ul class="rows">${groups.map(group)}</ul>`}
-        ${doubtful.length > 0 && html`<h3>Comprueba estos</h3><p class="dim">Solo coinciden el importe y la fecha. Márcalos si son el mismo dinero.</p><ul class="rows">${doubtful}</ul>`}${again}${closed}
-        ${some > 0 && check('drop', 'No volver a proponer los que deje sin marcar', false)}<p class="effect" role="status" id="own-effect"></p>`, 'Guardar', pairs.length > 3 && button('Marcar todos', 'pick-all'));
-    },
-    draft: s => { const { pairs, doubles, groups, left } = s.likely, ids = p => [p.out.id, p.into.id]; return { pairs: pairs.map(ids), left: left.map(ids), doubles: doubles.map(p => [p.extra.id, p.real.id]), groups: groups.map(g => ({ key: g.key, ids: g.list.map(t => t.id) })) }; },
-    hints(s, f, d) { const { changes, n } = ownChanges(s, f, d); if (!n) return { 'own-effect': 'Ninguno elegido.' }; try { return { 'own-effect': `${n === 1 ? '1 traspaso' : `${n} traspasos`}. ${balancesAfter(s, changes())} ${passes(s, changes())}` }; } catch (e) { return { 'own-effect': e.message }; } },
-    save(s, f, d) { const { changes, n } = ownChanges(s, f, d); return { changes: changes(), message: !n ? f.has('drop') ? 'No se volverán a proponer' : 'Sin cambios' : n === 1 ? '1 traspaso corregido' : `${n} traspasos corregidos`, pour: true }; }
-  },
   /** Un PDF llegado con «Compartir» puede ser un recibo o un extracto. */
   shared: {
     open: (s, { file, batch, more = 0 }) => html`<h2 id="dlg-t">¿Qué es este PDF?</h2><p class="dim full">${[batch, file.name].filter(Boolean).join(', ')}</p><div class="acts below">${button('Un recibo', 'shared-receipt', {}, 'btn main')}${button('Un extracto del banco', 'shared-statement')}</div>${more > 0 && html`<p>${button(`Son ${more + 1} extractos: guardarlos en Drive`, 'shared-archive')}</p>`}<p>${button('Descartar', 'close', {}, 'link')}</p>`,
@@ -234,7 +206,7 @@ export const FORMS = {
   },
   /** Desactivar una cuenta: cómo quedarán las cifras y qué pasa con lo que aún se cobra o se paga en ella. */
   'account-menu': {
-    open: (s, { a }) => html`<h2 id="dlg-t">${a.name}</h2><ul class="cards">${[['balance', 'ajustar', 'Ajustar saldo', 'Si no coincide con el de tu banco'], ['account', 'editar', 'Editar', 'Nombre, tipo y saldo inicial'], ['set-aside', 'archivo', 'Desactivar', 'Si ya no la usáis. Conserva sus movimientos']].map(([act, symbol, name, what]) => html`<li>${button(html`<span class="tile" style="--t:${TINT[a.type]}">${icon(symbol)}</span><span>${name}<small class="dim">${what}</small></span>${icon('right')}`, act, { id: a.id }, 'opt')}</li>`)}</ul><div class="acts">${button('Cancelar', 'close')}</div>`,
+    open: (s, { a }) => html`<h2 id="dlg-t">${a.name}</h2><ul class="cards">${[['square', 'interna', 'Comparar con el banco', 'Busca por qué no coincide el saldo'], ['balance', 'ajustar', 'Ajustar saldo', 'Anota la diferencia sin buscar la causa'], ['account', 'editar', 'Editar', 'Nombre, tipo y saldo inicial'], ['set-aside', 'archivo', 'Desactivar', 'Si ya no la usáis. Conserva sus movimientos']].map(([act, symbol, name, what]) => html`<li>${button(html`<span class="tile" style="--t:${TINT[a.type]}">${icon(symbol)}</span><span>${name}<small class="dim">${what}</small></span>${icon('right')}`, act, { id: a.id }, 'opt')}</li>`)}</ul><div class="acts">${button('Cancelar', 'close')}</div>`,
     draft: () => ({})
   },
   'set-aside': {
@@ -262,7 +234,7 @@ export const FORMS = {
     draft: () => ({})
   },
   balance: {
-    open: (s, { a }) => form(`Ajustar saldo de ${a.name}`, html`<p>Según la app hay ${formatMoney(a.balance)}. Escribe el saldo real de hoy.</p>${amountField('Saldo real (€)', 'real', null)}<p class="dim">${a.type === 'investment' ? 'Si hay diferencia, se anota como cambio de valor. Suma o resta en el ahorro, no en «Disponible hoy».' : 'Si hay diferencia, se anota como ajuste. No cuenta como ingreso ni como gasto. Antes, comprueba que no falte un movimiento.'}</p>`, 'Comprobar saldo'),
+    open: (s, { a }) => form(`Ajustar saldo de ${a.name}`, html`<p>Según la app hay ${formatMoney(a.balance)}. Escribe el saldo real de hoy.</p>${amountField('Saldo real (€)', 'real', null)}<p class="dim">${a.type === 'investment' ? 'Si hay diferencia, se anota como cambio de valor. Suma o resta en el ahorro, no en «Disponible hoy».' : 'Si hay diferencia, se anota como ajuste. No cuenta como ingreso ni como gasto. Antes, comprueba que no falte un movimiento.'}</p>${button('Buscar por qué no coincide', 'square', { id: a.id }, 'link')}`, 'Comprobar saldo'),
     draft: (s, { a }) => ({ id: a.id }),
     save(s, f, d) { const { diff, changes } = checkBalance(s.model, d.id, cents(f, 'real')); return { changes, message: diff ? `Ajuste anotado: ${formatMoney(diff)}` : 'El saldo cuadra' }; }
   },
@@ -431,9 +403,10 @@ export const FORMS = {
   }
 };
 
-const free = m => formatMoney(m.result(m.current).available), passes = (s, changes) => { const now = free(s.model), then = free(modelAfter(s.model, changes)); return now === then ? `«Disponible hoy» sigue en ${now}.` : `«Disponible hoy» pasará de ${now} a ${then}.`; };
+const free = m => formatMoney(m.result(m.current).available);
+export const passes = (s, changes) => { const now = free(s.model), then = free(modelAfter(s.model, changes)); return now === then ? `«Disponible hoy» sigue en ${now}.` : `«Disponible hoy» pasará de ${now} a ${then}.`; };
 /** Cómo cambian los saldos de las cuentas. */
-const balancesAfter = (s, changes) => { const then = modelAfter(s.model, changes).accounts, moved = s.accounts.filter(a => then.find(x => x.id === a.id).balance !== a.balance).map(a => `«${a.name}» pasará de ${formatMoney(a.balance)} a ${formatMoney(then.find(x => x.id === a.id).balance)}`); return moved.length ? `${moved.join(' y ')}.` : 'Los saldos no cambian.'; };
+export const balancesAfter = (s, changes) => { const then = modelAfter(s.model, changes).accounts, moved = s.accounts.filter(a => then.find(x => x.id === a.id).balance !== a.balance).map(a => `«${a.name}» pasará de ${formatMoney(a.balance)} a ${formatMoney(then.find(x => x.id === a.id).balance)}`); return moved.length ? `${moved.join(' y ')}.` : 'Los saldos no cambian.'; };
 /** Textos que dependen de lo que se va eligiendo en algunos formularios: { id del elemento: texto }. */
 export function hints(s, name, now, draft) {
   const { salaries, periods, current } = s.model, p = periods[current];

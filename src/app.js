@@ -10,7 +10,7 @@ import { asOf, formatDate, today } from './domain/dates.js';
 import { buildModel, readData } from './domain/model.js';
 import { closePeriod, damagedClosures } from './usecases/closing.js';
 import { deleteMovement, skipOccurrence } from './usecases/movements.js';
-import { splitTransfer } from './usecases/transfers.js';
+import { splitTransfer, undoSettled } from './usecases/transfers.js';
 import { bringBack } from './usecases/aside.js';
 import { contributeAll, undoReserveMovement } from './usecases/reserves.js';
 import { endRule, saveBudget } from './usecases/planning.js';
@@ -36,6 +36,7 @@ import { newId } from './data/schema.js';
 import { VIEWS, gate, link, navigation, reauth, tabs } from './ui/views.js';
 import { screen } from './ui/screen.js';
 import { monthIn, DUE_FORMS, dueTitle } from './ui/dues.js';
+import { nextQuestion, OWN_FORMS, ownStart } from './ui/own.js';
 import { fitTrip, TRIP_FORMS } from './ui/trips.js';
 import { removeTrip } from './usecases/trips.js';
 import { markPaid, pinNew, removeDue, unmarkPaid } from './usecases/dues.js';
@@ -72,11 +73,11 @@ if (self !== top) { document.body.textContent = 'Abre la app directamente en su 
 const slot = key => ({ get: () => { try { return localStorage.getItem(key); } catch { return null; } }, set: x => { try { if (x) localStorage.setItem(key, x); else localStorage.removeItem(key); } catch { /* sin almacenamiento */ } } });
 // account es el correo con el que se entró: Google lo usa para no volver a preguntar la cuenta. No da acceso a nada.
 const remembered = slot('finanzas.documento'), account = slot('finanzas.cuenta');
-Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS, TRIP_FORMS);
+Object.assign(FORMS, DUE_FORMS, MAILBOX_FORMS, OWN_FORMS, TRIP_FORMS);
 const call = googleApi({ getToken: auth.getToken, dropToken: auth.signOut });
 const drive = new DriveFiles(call);
 const state = { ready: false, busy: '', error: '', user: null, data: null, invited: null, loadedAt: 0, shared: [] };
-const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, within: freshWithin(), tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null });
+const fresh = () => ({ open: '', filter: 'todos', query: '', extra: null, report: null, lastAccount: null, accountId: '', months: 4, within: freshWithin(), tampered: [], imp: null, busyFile: '', fileError: '', unread: null, arch: null, folder: null, sort: freshSorting(), folds: new Set(), queue: [], arrived: 0, stuck: [], mail: null, own: new Map(), square: null });
 let toastTimer, view = 'inicio', s = null, memory = fresh(), form = null, stale = false, checked = null, voice = null, gathering = false, later = false; const box = globalThis.NoteBox, who = newId();
 
 const say = t => { $('#toast').textContent = t; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 5000); };
@@ -186,7 +187,13 @@ const ACTIONS = {
   // Solo lo que se estaba viendo: al releer pueden llegar anotaciones nuevas.
   'noted-ok': () => { const seen = s.noted.map(x => x.t.id); return change(() => notedDone(s.model, seen), 'Repasado'); },
   'delete-movement': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Borrar la transferencia en las dos cuentas?' : `¿Borrar «${t.description}»?`) && change(() => deleteMovement(s.model, t.id), 'Movimiento borrado', true); },
-  'own-pairs': () => openForm('own-pairs', {}), misplaced: () => openForm('misplaced', {}),
+  // Al empezar se vuelve a preguntar lo que se dejó para después.
+  'own-pairs': () => { for (const [k, a] of memory.own) if (a.what === 'later') memory.own.delete(k); openForm(nextQuestion(s) || ownStart(s) === 'own-pairs' ? ownStart(s) : 'own-sum', {}); }, 'own-ask': () => askOwn(), 'own-sum': () => openForm('own-sum', {}),
+  'own-answer': b => { const q = nextQuestion(s); if (!q) return askOwn(); const what = b.dataset.id, boxes = [...document.querySelectorAll('#dlg [name=one]')], ids = boxes.length && !['no', 'later'].includes(what) ? boxes.filter(x => x.checked).map(x => x.value) : null; if (ids && !ids.length) return say('Marca al menos un movimiento.'); memory.own.set(q.key, { what, ids }); askOwn(); },
+  'own-back': () => { memory.own.delete([...memory.own.keys()].at(-1)); askOwn(); },
+  'own-undo': () => confirm('¿Deshacer lo último? Esos movimientos volverán a estar como antes.') && change(() => undoSettled(state.data, s.model), 'Deshecho', true),
+  'square-list': () => openForm('square-list', {}), square: b => openForm('square', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
+   misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },
   account: b => openForm('account', { a: state.data.get('Accounts', b.dataset.id) }),
   'account-menu': b => openForm('account-menu', { a: state.data.get('Accounts', b.dataset.id) }),
@@ -282,6 +289,8 @@ function seek(change) { if (view !== 'cuenta') { Object.assign(memory, change); 
 const refind = () => render($('#moves'), accountMoves(s));
 const keepScroll = () => { const y = scrollY; draw(); scrollTo(0, y); };
 
+/** La siguiente pregunta sobre traspasos o, si no quedan, el resumen. */
+const askOwn = () => openForm(nextQuestion(s) ? 'own-ask' : 'own-sum', {});
 function openForm(name, data) { form = { name, data, draft: FORMS[name].draft(s, data), sent: null, seen: viewOf(state.data) }; const d = $('#dlg'); render(d, FORMS[name].open(s, data)); if (!d.open) d.showModal(); d.scrollTop = 0; form.chosen = Boolean(data.t?.categoryId); form.net = Boolean(data.t) && MARK + data.t.id in s.config; form.fixed = Boolean(data.t) && $('[name=period]', d)?.value !== ownPeriod(s, new FormData($('#form'))); fit(); if (name === 'movement' && data.t && !data.virtual) propose(); }
 /** Abre el selector de categorías. Las que se crean ahí se guardan en el momento, para poder elegirlas. */
 const pickFor = (options, value = options.value) => pickCategory(() => s, { ...options, value, create: async ({ name, kind, parentId }) => {
@@ -535,10 +544,11 @@ document.addEventListener('submit', e => {
     // Si el envío anterior se quedó sin respuesta, puede que llegara: antes de preparar otro distinto se relee el documento.
     const key = JSON.stringify([...fields]); if (stale && form.sent?.key !== key) await withSession(catchUp);
     const first = form.sent?.key !== key, out = first ? FORMS[form.name].save(s, fields, form.draft) : form.sent.out; form.sent = { key, out };
-    if (first && out.before) await out.before(); if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.next) return openForm(...out.next);
+    if (first && out.before) await out.before(); if (first && form.data.due) out.changes.push(...pinNew(s.model, form.data.due, out.changes)); if (out.square) memory.square = out.square; if (out.next) return openForm(...out.next);
     if (out.account) memory.lastAccount = out.account;
     const p = out.close !== undefined && s.model.periods[out.close].from;
     await store(() => p ? s.model.periods.find(x => x.from === p).closed || closePeriod(state.data, s.model, out.close) : state.data.commit(ifUnseen(state.data, form.seen, out.changes, 'Otra persona ha cambiado esto mientras tanto. Ciérralo y ábrelo otra vez para ver cómo está ahora.')), out.message, out.pour);
+    if (out.then?.startsWith('own')) memory.own.clear(); if (out.then) openForm(out.then === 'own-next' ? nextQuestion(s) ? 'own-ask' : 'own-done' : out.then, {});
     if (p) memory.report = null; if (memory.stuck.length) collect(); if (['mailbox', 'bot'].includes(form.name)) await askMailbox(true);
   });
 });

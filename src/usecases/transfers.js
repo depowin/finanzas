@@ -15,7 +15,8 @@ const change = (table, record) => ({ table, op: record.version ? 'update' : 'cre
 /** Días entre una parte y la otra: al buscarla a mano, si el texto dice que es un traspaso y si la app ya había añadido una parte. */
 const FAR = 20, SURE = 7, DOUBLE = 10, said = t => [t.description, t.merchant, t.notes].filter(Boolean).join(' '), money = t => t.type === 'income' || t.type === 'expense' || (t.type === 'adjustment' && Boolean(t.importBatchId));
 const closed = (model, t) => Boolean(periodOf(model.periods, t.budgetDate)?.closed), free = t => t.status === 'posted' && !t.transferId && money(t), gap = (a, b) => Math.abs(days(a.bankDate, b.bankDate));
-/** Marca de que dos movimientos no son el mismo dinero, para no volver a proponerlos. Va en la tabla Config. */
+/** Marca de que dos movimientos no son el mismo dinero. Va en la tabla Config. Con el valor '1' solo se dejaron sin marcar en una lista, y se preguntan una vez más; con SURELY, alguien dijo que no. */
+const SURELY = '2';
 const apartKey = (a, b) => `separados:${[a.id, b.id].sort().join(':')}`;
 
 /** Grupo que la persona ha dicho que no es dinero entre cuentas. Va en la tabla Config, cuya clave admite 60 letras. */
@@ -26,6 +27,7 @@ const notOwn = key => `no-traspaso:${key}`.slice(0, 60);
  * pairs: gasto e ingreso que parecen el mismo dinero en dos cuentas, si al menos una se usa. sure: además lo dice su texto; si una de las cuentas está desactivada, hace falta.
  * doubles: { extra, real }, un traspaso al que la app le añadió la otra parte y ese mismo dinero traído del banco. Sobra extra. sure: casi el mismo día.
  * groups: los que no tienen la otra parte en la app, juntos por nombre, cuenta y sentido: { key, accountId, name, list, total, to }. to: la otra cuenta, si siempre ha sido la misma.
+ *   places: las demás cuentas en uso, la más probable primero: { id, why, n }, con el motivo.
  * left: parejas que se dejaron sin unir otra vez. later: parejas en meses cerrados.
  */
 export function likelyPairs(model, people = []) {
@@ -34,7 +36,7 @@ export function likelyPairs(model, people = []) {
   for (const out of list) for (const t of (out.amount < 0 && into.get(-out.amount)) || []) {
     if (t.accountId === out.accountId || (off.has(t.accountId) && off.has(out.accountId)) || (t.type === 'adjustment' && out.type === 'adjustment') || gap(out, t) > SURE) continue;
     const sure = soundsLikeTransfer(said(out)) || soundsLikeTransfer(said(t)) || alike(said(out), said(t)) || alike(said(out), names.get(t.accountId)) || alike(said(t), names.get(out.accountId)) || people.some(n => alike(said(out), n) || alike(said(t), n)) || family(out) || family(t);
-    if (sure || (gap(out, t) <= BETWEEN && t.amount >= MINIMUM && !off.has(t.accountId) && !off.has(out.accountId))) (apartKey(out, t) in data.config ? old : found).push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 20) });
+    if (sure || (gap(out, t) <= BETWEEN && t.amount >= MINIMUM && !off.has(t.accountId) && !off.has(out.accountId))) (!(apartKey(out, t) in data.config) ? found : data.config[apartKey(out, t)] === SURELY ? [] : old).push({ out, into: t, sure, score: gap(out, t) + (sure ? 0 : 20) });
   }
   // Lo que la app añadió en la otra cuenta para completar un traspaso, cuando el banco también lo trae.
   const real = new Map(); for (const t of list) if (t.importBatchId && !off.has(t.accountId)) { const key = `${t.accountId} ${t.amount}`; real.set(key, [...(real.get(key) || []), t]); }
@@ -49,8 +51,15 @@ export function likelyPairs(model, people = []) {
   }
   const usable = id => { const a = data.accounts.find(x => x.id === id); return a?.status === 'active' ? id : null; }, checked = (id, date) => data.balanceChecks.some(c => c.accountId === id && c.date >= date);
   // Si el saldo de la otra cuenta ya se comprobó con el banco después, añadirle algo lo descuadraría: no se propone.
-  for (const g of groups.values()) { g.list.sort((a, b) => b.bankDate.localeCompare(a.bankDate)); g.name = who(g.list[0]); const to = usable(book.place(g.accountId, g.total, g.name)); g.to = to && !checked(to, g.list.at(-1).bankDate) ? to : null; }
+  for (const g of groups.values()) { g.list.sort((a, b) => b.bankDate.localeCompare(a.bankDate)); g.name = who(g.list[0]); const to = usable(book.place(g.accountId, g.total, g.name)); g.to = to && !checked(to, g.list.at(-1).bankDate) ? to : null; g.places = placesFor(model, g, book, used); }
   return { pairs: open.filter(p => p.out), doubles: open.filter(p => p.extra), groups: [...groups.values()].sort((a, b) => b.list.length - a.list.length), left, later: all.filter(shut).length };
+}
+/** A qué cuentas pudo ir un grupo. Pesa más lo que ya se decidió con ese nombre; después, que allí haya importes iguales sin unir, y que el texto nombre la cuenta. */
+function placesFor(model, g, book, used) {
+  const accounts = model.data.accounts.filter(a => a.status === 'active' && a.id !== g.accountId), { here, all } = book.times(g.accountId, g.total, g.name), equal = new Map(), free = new Set();
+  for (const t of g.list) for (const id of new Set(otherSides(model, t).filter(x => gap(x, t) <= DOUBLE && !used.has(x.id) && !free.has(x.id) && free.add(x.id)).map(x => x.accountId))) equal.set(id, (equal.get(id) ?? 0) + 1);
+  const reason = a => here.get(a.id) ? ['before', here.get(a.id), 4000] : equal.get(a.id) ? ['equal', equal.get(a.id), 3000] : alike(said(g.list[0]), a.name) ? ['named', 0, 2000] : all.get(a.id) ? ['elsewhere', all.get(a.id), 1000] : accounts.length === 1 ? ['only', 0, 1] : [null, 0, 0];
+  return accounts.map(a => { const [why, n, weight] = reason(a); return { id: a.id, why, n, weight: weight + n }; }).sort((a, b) => b.weight - a.weight).map(({ id, why, n }) => ({ id, why, n }));
 }
 /** Movimientos de otras cuentas que pueden ser la otra parte de este, del más próximo al más lejano. */
 export const otherSides = (model, t) => t.status !== 'posted' ? [] : model.data.transactions.filter(x => free(x) && x.accountId !== t.accountId && x.amount === -t.amount && gap(x, t) <= FAR && !closed(model, x)).sort((a, b) => gap(a, t) - gap(b, t)).slice(0, 8);
@@ -113,7 +122,7 @@ export function turnTransfer(provider, model, t, input) {
   const [first, ...rest] = saveMovement(model, { ...input, ...own, id: keep.id }); return [{ ...first, record: { ...first.record, transferId: null } }, ...rest, ...(drop ? [remove('Transactions', drop)] : [])];
 }
 /** Recuerda que esos dos no son el mismo dinero. */
-export const keepApart = ({ data }, a, b) => apartKey(a, b) in data.config ? [] : [change('Config', { id: newId(), key: apartKey(a, b), value: '1' })];
+export const keepApart = ({ data }, a, b) => { const key = apartKey(a, b), old = data.configRows.find(r => r.key === key); return old?.value === SURELY ? [] : [change('Config', { ...(old ?? { id: newId(), key }), value: SURELY })]; };
 
 /** El banco trajo la otra parte de un traspaso que la app ya había completado: ocupa su lugar, y la añadida se borra. */
 export function dropDouble(model, extra, real) {
@@ -136,4 +145,21 @@ export function settlePairs(model, pairs, chosen, { doubles = [], sent = new Map
   const get = id => model.data.transactions.find(t => t.id === id), picked = pairs.filter(([x, y]) => chosen.has(`${x}:${y}`)), taken = new Set([...picked.flat(), ...doubles.flat()]), apart = [...drop?.pairs ?? [], ...drop?.doubles ?? []].map(([x, y]) => [get(x), get(y)]).filter(([a, b]) => a && b);
   return [...picked.flatMap(([x, y]) => joinPair(model, get(x), get(y))), ...doubles.flatMap(([x, y]) => dropDouble(model, get(x), get(y))), ...[...sent].flatMap(([id, to]) => taken.has(id) ? [] : sendTo(model, get(id), to, taken.add(id))),
     ...apart.flatMap(([a, b]) => keepApart(model, a, b)), ...(drop?.groups ?? []).filter(key => !(notOwn(key) in model.data.config)).map(key => change('Config', { id: newId(), key: notOwn(key), value: '1' }))];
+}
+
+/** Lo último que se corrigió en la revisión: cuántos traspasos. El registro se guarda con ellos, y así se sabe qué filas deshacer. */
+const LAST = 'traspasos-ultimos';
+export const lastSettled = provider => { const row = provider.list('Config').find(r => r.key === LAST), count = Number(row?.value); return count ? { row, count } : null; };
+export const remember = ({ data }, n) => n ? [change('Config', { ...(data.configRows.find(r => r.key === LAST) ?? { id: newId(), key: LAST }), value: String(n) })] : [];
+/** Deja como estaban los movimientos de la última revisión: borra lo que se añadió, y lo que se borró vuelve a anotarse. */
+export function undoSettled(provider, model) {
+  const last = lastSettled(provider); if (!last) throw new AppError('No hay nada que deshacer.'); const { commitId } = last.row, changes = [change('Config', { ...last.row, value: '0' })];
+  for (const table of ['Transactions', 'ReserveMovements', 'Config']) for (const row of provider.rows[table].filter(r => r.commitId === commitId && r.id !== last.row.id)) {
+    const now = provider.state[table].current.get(row.id), was = provider.rows[table].find(r => r.id === row.id && r.version === row.version - 1);
+    if (now.version !== row.version) throw new AppError(`${table === 'Transactions' ? `«${row.description}» ha` : 'Algo ha'} cambiado después. Abre el movimiento y corrígelo allí.`);
+    if (table === 'Transactions') for (const t of [row, was]) if (t) { assertOpen(model, t.budgetDate); assertActive(model, t.accountId); }
+    if (!was) changes.push(remove(table, row)); else if (row.deleted) changes.push({ table, op: 'create', record: { ...was, id: newId(), version: undefined } });
+    else changes.push(change(table, { ...was, version: row.version, ...(table === 'Transactions' && was.categoryId && !provider.get('Categories', was.categoryId) ? { categoryId: null } : {}) }));
+  }
+  return changes;
 }

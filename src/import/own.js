@@ -15,7 +15,7 @@ export const isPerson = (text, people) => { const all = tokens(text); return peo
 export const ownName = text => { const key = payeeKey(text); return !key || VAGUE.test(key) || sellsAll(text) ? '' : key; };
 export const ownKey = (accountId, amount, text) => { const name = ownName(text); return name && `${accountId}:${amount < 0 ? '-' : '+'}:${name}`; };
 
-/** known: ¿sale ese nombre en algún traspaso? place: la otra cuenta, si con ese nombre, cuenta y sentido siempre fue la misma y nunca un gasto o ingreso con categoría. */
+/** times: cuántas veces fue a cada cuenta, con ese nombre desde esa cuenta (here) o desde cualquiera (all). known: ¿sale ese nombre en algún traspaso? place: la otra cuenta, si con ese nombre, cuenta y sentido siempre fue la misma y nunca un gasto o ingreso con categoría. */
 export function ownBook({ transactions, accounts }) {
   const legs = new Map(), investments = new Set(accounts.filter(a => a.type === 'investment').map(a => a.id)), names = new Set(), places = new Map(), mixed = new Set();
   for (const t of transactions) if (t.transferId) legs.set(t.transferId, [...(legs.get(t.transferId) ?? []), t]);
@@ -24,8 +24,9 @@ export function ownBook({ transactions, accounts }) {
     if (t.transferId) {
       // Las compras y ventas de valores llevan el nombre del valor, que también sale en sus dividendos.
       const other = legs.get(t.transferId).find(x => x !== t)?.accountId; if (!other || investments.has(other) || investments.has(t.accountId)) continue;
-      names.add(ownName(t.merchant || t.description)); places.set(key, (places.get(key) ?? new Set()).add(other));
+      names.add(ownName(t.merchant || t.description)); for (const k of [key, ownName(t.merchant || t.description)]) { const m = places.get(k) ?? new Map(); places.set(k, m.set(other, (m.get(other) ?? 0) + 1)); }
     } else if (t.categoryId) mixed.add(key);
   }
-  return { known: text => names.has(ownName(text)), place: (accountId, amount, text) => { const key = ownKey(accountId, amount, text), to = places.get(key); return to?.size === 1 && !mixed.has(key) ? [...to][0] : null; } };
+  return { known: text => names.has(ownName(text)), place: (accountId, amount, text) => { const key = ownKey(accountId, amount, text), to = places.get(key); return to?.size === 1 && !mixed.has(key) ? [...to.keys()][0] : null; },
+    times: (accountId, amount, text) => ({ here: places.get(ownKey(accountId, amount, text)) ?? new Map(), all: places.get(ownName(text)) ?? new Map() }) };
 }
