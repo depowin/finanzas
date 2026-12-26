@@ -31,5 +31,6 @@ test('una cuenta del banco: lo que se trae más tarde de antes de su saldo tambi
 });
 test('las partes suman el saldo', async () => {
   const h = await family(); await h.bring('Bróker', [...BUYS, { date: '2026-02-01', payee: 'Empresa', amount: eur(100) }, { date: '2027-03-12', payee: 'Tienda', amount: -eur(7) }]); for (const n of ['Bróker', 'Fondo']) assert.equal(originOf(h.model, h.id(n), TODAY).balance, h.balance(n));
-  assert.deepEqual(originOf(h.model, h.id('Bróker'), TODAY).parts, [{ key: 'income', count: 1, amount: eur(100) }, { key: 'expense', count: 1, amount: -eur(7) }, { key: 'bought', count: 10, amount: -eur(15000) }]);
+  const fund = { other: h.id('Fondo'), count: 10, added: 0, amount: -eur(15000) }; assert.deepEqual(originOf(h.model, h.id('Bróker'), TODAY).parts, [{ key: 'income', other: null, count: 1, added: 0, amount: eur(100) }, { key: 'expense', other: null, count: 1, added: 0, amount: -eur(7) }, { key: 'out', ...fund }]);
+  assert.deepEqual(originOf(h.model, h.id('Fondo'), TODAY).parts.map(p => [p.key, p.other, p.count]).slice(0, 1), [['in', h.id('Bróker'), 10]]);
 });

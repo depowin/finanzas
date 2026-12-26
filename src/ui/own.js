@@ -41,9 +41,10 @@ function decided(s) {
 const effect = (s, changes) => { try { return `${balancesAfter(s, changes)} ${passes(s, changes)}`; } catch (e) { return e.message; } };
 const REASON = { before: n => n === 1 ? 'Otro con este nombre fue a esa cuenta' : `Otros ${n} con este nombre fueron a esa cuenta`, equal: n => n === 1 ? 'Allí hay uno con el mismo importe' : `Allí hay ${n} con los mismos importes`, named: () => 'Su nombre sale en el texto del banco', elsewhere: () => 'Desde otra cuenta, este nombre fue a esa', only: () => 'Es vuestra única otra cuenta' };
 
-const PARTS = { income: 'Ingresos', expense: 'Gastos', in: 'Recibido de otras cuentas vuestras', out: 'Enviado a otras cuentas vuestras', added: 'Traspasos que añadió la app o anotaste tú', bought: 'Compras de valores', sold: 'Ventas de valores', before: 'De cuentas que no estaban en la app', adjusted: 'Ajustes y cambios de valor' };
+const PARTS = { income: 'Ingresos', expense: 'Gastos', before: 'De cuentas que no estaban en la app', adjusted: 'Ajustes y cambios de valor' };
+const partName = (s, a, p) => `${PARTS[p.key] ?? `${p.key === 'in' ? 'Recibido de' : 'Enviado a'} ${p.other ? `«${nameOf(s, p.other)}»` : 'otra cuenta'}`} (${p.count}${p.added && a.type !== 'investment' ? `, ${p.added} sin confirmar por el banco` : ''})`;
 /** De qué se compone el saldo, para ver dónde está lo que no encaja. */
-const origin = (s, a, date) => { const o = originOf(s.model, a.id, date); return html`<details class="below" open><summary>De dónde salen los ${formatMoney(o.balance)} de la app</summary>${sums([[`Saldo inicial, el ${formatDate(o.from)}`, o.opening], ...o.parts.map(p => [`${PARTS[p.key]} (${p.count})`, p.amount]), ['Saldo en la app', o.balance, 1]])}</details>`; };
+const origin = (s, a, date) => { const o = originOf(s.model, a.id, date); return html`<details class="below" open><summary>De dónde salen los ${formatMoney(o.balance)} de la app</summary>${sums([[`Saldo inicial, el ${formatDate(o.from)}`, o.opening], ...o.parts.map(p => [partName(s, a, p), p.amount]), ['Saldo en la app', o.balance, 1]])}</details>`; };
 const driftText = (s, d) => html`<p>El ${formatDate(d.date)} pusiste que en «${d.account.name}» había ${formatMoney(d.stated)}. Al traer movimientos anteriores, la app calcula ahora que ese día había ${formatMoney(d.now)}: ${formatMoney(Math.abs(d.excess))} ${d.excess > 0 ? 'de más' : 'de menos'}.</p>`;
 
 export const OWN_FORMS = {

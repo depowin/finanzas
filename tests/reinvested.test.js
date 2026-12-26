@@ -42,11 +42,16 @@ test('lo invertido baja «Disponible hoy» y va al ahorro, sin ser un gasto ni r
   const h = await family(), move = (from, to, amount, date = '2027-03-05') => h.do(saveMovement(h.model, { type: 'transfer', amount: eur(amount), accountId: h.acc(from), toAccountId: h.acc(to), date, budgetDate: date, posted: true, description: 'Pase' }));
   await h.gain('Común', 200, '2027-03-01', 'Nómina'); const before = h.at(2); await move('Común', 'Valores', 50); assert.deepEqual([h.at(2).available, h.at(2).saved], [before.available, before.saved], 'entre cuentas del banco no cambia nada');
   await move('Valores', 'Fondo', 50); const r = h.at(2); assert.deepEqual([r.invested, r.available, r.saved, r.total, r.income, r.expense], [eur(50), eur(150), before.saved + eur(50), before.total, eur(200), 0]);
-  await h.broker(INTEREST, BUY); const b = breakdown(h.model, 2, 'invested'); assert.deepEqual([h.at(2).invested, h.at(2).available], [eur(50), eur(150)]); assert.deepEqual([b.exact, b.total, b.rows.length], [true, eur(50), 3]);
+  await h.broker(INTEREST, BUY); const b = breakdown(h.model, 2, 'invested'); assert.deepEqual([h.at(2).invested, h.at(2).available], [eur(50), eur(150)]); assert.deepEqual([b.exact, b.total, b.rows.length], [true, eur(50), 1]);
   await move('Fondo', 'Común', 30, '2027-03-06'); assert.deepEqual([h.at(2).invested, h.at(2).available], [eur(20), eur(180)]); await move('Fondo', 'Común', 100, '2027-03-07'); assert.deepEqual([h.at(2).invested, h.at(2).available, breakdown(h.model, 2, 'invested').exact], [0, eur(200), true], 'lo que vuelve de más se queda en el ahorro');
 });
 test('un cierre guarda lo invertido, y los de antes siguen cuadrando sin ese dato', async () => {
   const h = await family(); await h.gain('Común', 200, '2027-01-02', 'Nómina'); await h.do(saveMovement(h.model, { type: 'transfer', amount: eur(50), accountId: h.acc('Común'), toAccountId: h.acc('Fondo'), date: '2027-01-05', budgetDate: '2027-01-05', posted: true, description: 'Pase' })); await closePeriod(h.p, h.model, 0);
   assert.deepEqual([h.at(0).invested, h.at(0).available, h.model.drifted(0), breakdown(h.model, 0, 'invested').exact], [eur(50), eur(150), false, true]);
   const c = h.p.list('PeriodClosures')[0], { invested, ...old } = JSON.parse(c.detail); await h.p.save('PeriodClosures', { ...c, available: eur(200), detail: JSON.stringify({ ...old, saved: old.saved - invested }) }); assert.deepEqual([h.at(0).invested, h.at(0).available, h.model.drifted(0)], [0, eur(200), false]);
+});
+test('solo se aparta la compra que se hizo con el abono: unos intereses que se quedan en la cuenta no restan de lo invertido', async () => {
+  const h = await family(), gain = (type, amount, day = '01') => line(`2027-03-${day}`, 'CASH', type, '', amount), buy = (amount, day) => [...line(`2027-03-${day}`, 'TRADING', 'BUY', 'Fondo Ejemplo', -amount).slice(0, 9), `${day}${amount}`];
+  await h.do(importChanges(h.model, planImport(h.model, { statement: readBrokerExport(HEAD, [gain('INTEREST_PAYMENT', 21.94), gain('BENEFITS_SAVEBACK', 11.96), buy(11.96, '02'), buy(50, '02'), buy(50, '09'), buy(50, '16')]), accountId: h.acc('Valores'), investmentId: h.acc('Fondo'), choices: new Map([[1, { what: `c:${h.cat('Intereses')}` }]]) })).changes);
+  const r = h.at(2), b = breakdown(h.model, 2, 'invested'), f = breakdown(h.model, 2, 'funded'); assert.deepEqual([r.income, r.invested, r.kept, r.available], [0, eur(150), eur(33.9), -eur(150)]); assert.deepEqual([b.exact, b.rows.length, f.total, f.rows.length], [true, 3, eur(11.96), 1]);
 });

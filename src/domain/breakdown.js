@@ -32,8 +32,9 @@ export function breakdown(model, index, key, id = null, online = () => false) {
     'online-in': () => { const list = some(bought, inRoot, () => 0); return [sum(list, x => x.amount), list]; },
     adjusted: () => [r.adjustments - r.kept, ofType('adjustment', t => !kept(t)).map(t => row(t, t.amount))],
     kept: () => [r.kept, ofType('adjustment', kept).map(t => row(t, t.amount))],
-    // Los intereses que ya iban al ahorro restan: con ellos se pagó parte de lo comprado.
-    invested: () => [r.invested, r.invested ? data.transactions.filter(t => investedIn(t, investments) && inside(t.budgetDate)).map(t => row(t, t.type === 'transfer' ? t.amount : -t.amount)) : []],
+    invested: () => [r.invested, r.invested ? data.transactions.filter(t => investedIn(t, investments) && inside(t.budgetDate)).map(t => row(t, t.amount)) : []],
+    // Lo comprado con intereses, que no sale del dinero del mes.
+    funded: () => { const list = data.transactions.filter(t => t.funded && investments.has(t.accountId) && inside(t.budgetDate)).map(t => row(t, t.amount)); return [sum(list, x => x.amount), list]; },
     due: () => [r.committed, due(t => t.type === 'expense')],
     expected: () => [r.expected, due(t => t.type !== 'expense')],
     apart: () => [r.resFromPeriod, apart(m => m.source === 'period')],

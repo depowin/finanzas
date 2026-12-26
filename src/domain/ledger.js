@@ -8,8 +8,8 @@ export const sum = (list, f = x => x) => list.reduce((a, x) => a + f(x), 0);
 const minDate = (a, b) => a < b ? a : b;
 const when = t => t.bankDate || t.expectedDate || t.budgetDate;
 
-/** Movimientos que forman lo invertido en un mes: la parte de los traspasos que está en una cuenta de inversión y los intereses del banco que se invierten solos, que restan. */
-export const investedIn = (t, investments) => t.status === 'posted' && (t.type === 'transfer' ? investments.has(t.accountId) : Boolean(t.reinvested) && !investments.has(t.accountId));
+/** Movimientos que forman lo invertido en un mes: la parte de los traspasos que está en una cuenta de inversión, sin lo comprado con intereses. */
+export const investedIn = (t, investments) => t.status === 'posted' && t.type === 'transfer' && !t.funded && investments.has(t.accountId);
 
 /** Saldo de cada cuenta en una fecha, solo con movimientos contabilizados. */
 export function balances({ accounts, transactions }, date) {
@@ -37,9 +37,9 @@ export function computePeriod(data, period, today) {
   // Lo que suben o bajan las inversiones, y lo que llega de una cuenta vuestra que la app aún no llevaba o que está desactivada, es ahorro: no se puede gastar este mes. También lo que sale hacia una desactivada.
   const investments = new Set(data.accounts.filter(a => a.type === 'investment').map(a => a.id)), kept = sum(now.filter(t => t.type === 'adjustment' && (t.apart || t.importBatchId || investments.has(t.accountId))), t => t.amount);
 
-  // Lo que pasa de una cuenta del banco a una de inversión, sin lo que vuelve de ella, sale del dinero del mes y va al ahorro. Lo comprado con intereses que ya iban al ahorro no se resta otra vez.
+  // Lo que pasa de una cuenta del banco a una de inversión, sin lo que vuelve de ella, sale del dinero del mes y va al ahorro. Lo comprado con intereses que ya van al ahorro no cuenta aquí.
   // Si vuelve más de lo que se invierte, se queda en el ahorro: la app no lo pasa sola al mes.
-  const invested = Math.max(0, sum(transactions.filter(t => investedIn(t, investments) && t.budgetDate >= from && t.budgetDate <= to), t => t.type === 'transfer' ? t.amount : -t.amount));
+  const invested = Math.max(0, sum(transactions.filter(t => investedIn(t, investments) && t.budgetDate >= from && t.budgetDate <= to), t => t.amount));
 
   // Reservas. Un uso pertenece a la fecha presupuestaria de su gasto y solo cuenta cuando el gasto está pagado.
   const plain = reserveMovements.filter(m => m.kind === 'contribution' || m.kind === 'release'), signed = m => m.kind === 'contribution' ? m.amount : -m.amount, inside = d => d >= from && d <= to;

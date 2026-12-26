@@ -4,13 +4,15 @@ import { isOff } from '../domain/aside.js';
 import { sum } from '../domain/ledger.js';
 import { saveAccount } from './movements.js';
 
-/** Las partes que suman el saldo de una cuenta al acabar un día: { opening, from, parts: [{ key, count, amount }], balance }. */
+/** Las partes que suman el saldo de una cuenta al acabar un día: { opening, from, parts: [{ key, other, count, added, amount }], balance }. En los traspasos, other es la otra cuenta y added, cuántos no trajo el banco de esta. */
 export function originOf({ data }, id, date) {
-  const a = data.accounts.find(x => x.id === id), other = new Map(), list = data.transactions.filter(t => t.accountId === id && t.status === 'posted' && t.bankDate <= date), types = new Map(data.accounts.map(x => [x.id, x.type]));
-  for (const t of data.transactions) if (t.transferId && t.accountId !== id) other.set(t.transferId, types.get(t.accountId));
-  // Un traspaso se separa según quién lo trajo: el banco de esta cuenta, o la app al completar el de la otra.
-  const kind = t => t.type === 'adjustment' ? t.importBatchId ? 'before' : 'adjusted' : t.type !== 'transfer' ? t.type : a.type === 'investment' ? t.amount > 0 ? 'bought' : 'sold' : other.get(t.transferId) === 'investment' ? t.amount < 0 ? 'bought' : 'sold' : t.importBatchId ? t.amount > 0 ? 'in' : 'out' : 'added';
-  const parts = ['income', 'expense', 'in', 'out', 'added', 'bought', 'sold', 'before', 'adjusted'].map(key => { const own = list.filter(t => kind(t) === key); return { key, count: own.length, amount: sum(own, t => t.amount) }; }).filter(p => p.count);
+  const a = data.accounts.find(x => x.id === id), other = new Map(), list = data.transactions.filter(t => t.accountId === id && t.status === 'posted' && t.bankDate <= date), groups = new Map();
+  for (const t of data.transactions) if (t.transferId && t.accountId !== id) other.set(t.transferId, t.accountId);
+  for (const t of list) {
+    const moved = t.type === 'transfer', key = moved ? t.amount > 0 ? 'in' : 'out' : t.type === 'adjustment' ? t.importBatchId ? 'before' : 'adjusted' : t.type, place = moved ? other.get(t.transferId) ?? null : null, k = `${key} ${place}`, g = groups.get(k) ?? { key, other: place, count: 0, added: 0, amount: 0 };
+    g.count++; g.amount += t.amount; if (moved && !t.importBatchId) g.added++; groups.set(k, g);
+  }
+  const order = ['income', 'expense', 'in', 'out', 'before', 'adjusted'], parts = [...groups.values()].sort((x, y) => order.indexOf(x.key) - order.indexOf(y.key) || Math.abs(y.amount) - Math.abs(x.amount));
   return { opening: a.openingBalance, from: a.openingDate, parts, balance: a.openingBalance + sum(parts, p => p.amount) };
 }
 
