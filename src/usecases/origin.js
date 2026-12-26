@@ -39,3 +39,13 @@ export function fixDrift(model, { account, date, excess }) {
   const wanted = account.openingBalance - excess, opening = account.type === 'investment' ? Math.max(0, wanted) : wanted, rest = wanted - opening;
   return [...saveAccount(model, { ...account, openingBalance: opening }), ...(rest ? [{ table: 'Transactions', op: 'create', record: { id: newId(), accountId: account.id, bankDate: date, budgetDate: date, description: 'Cambio de valor de las inversiones', amount: rest, type: 'adjustment', status: 'posted' } }] : [])];
 }
+
+/**
+ * Suma y resta de todo lo guardado en una cuenta, sin ninguna regla: ni tipos, ni categorías, ni meses. Se hace aparte del cálculo de los saldos, para poder compararlos.
+ * waiting: lo que aún no ha pasado por el banco, que no está sumado.
+ */
+export function plainSum(provider, { id, openingBalance, openingDate, balance }, today) {
+  const all = provider.list('Transactions').filter(t => t.accountId === id), out = { opening: openingBalance, from: openingDate, plus: 0, plusCount: 0, minus: 0, minusCount: 0, waiting: 0, shown: balance };
+  for (const t of all) { if (t.status !== 'posted' || t.bankDate > today) out.waiting++; else if (t.amount > 0) { out.plus += t.amount; out.plusCount++; } else { out.minus += t.amount; out.minusCount++; } }
+  out.moves = out.plus + out.minus; out.total = out.opening + out.moves; return out;
+}

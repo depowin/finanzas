@@ -193,6 +193,7 @@ const ACTIONS = {
   'own-back': () => { memory.own.delete([...memory.own.keys()].at(-1)); askOwn(); },
   'own-undo': () => confirm('¿Deshacer lo último? Esos movimientos volverán a estar como antes.') && change(() => undoSettled(state.data, s.model), 'Deshecho', true),
   'square-list': () => openForm('square-list', {}), square: b => openForm('square', { a: s.model.accounts.find(a => a.id === b.dataset.id) }),
+  'plain-sum': () => openForm('plain-sum', {}),
   drift: b => openForm('drift', { id: b.dataset.id }),
    misplaced: () => openForm('misplaced', {}),
   'split-transfer': b => { const t = s.find(b.dataset.id); return confirm(t.type === 'transfer' ? '¿Separarlos? Cada uno volverá a contar en su cuenta, con la categoría que tenía. Si la app añadió uno para completar la pareja, se borrará.' : '¿Volver a contarlo como ingreso o gasto?') && change(() => splitTransfer(state.data, s.model, t), 'Movimientos separados', true); },

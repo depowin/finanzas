@@ -8,7 +8,7 @@ import { formatDate } from '../domain/dates.js';
 import { AppError } from '../data/errors.js';
 import { OUTSIDE, remember, settlePairs } from '../usecases/transfers.js';
 import { checked, compare } from '../usecases/square.js';
-import { drift, fixDrift, originOf } from '../usecases/origin.js';
+import { drift, fixDrift, originOf, plainSum } from '../usecases/origin.js';
 
 const active = s => s.accounts.filter(a => a.status === 'active'), nameOf = (s, id) => s.accounts.find(a => a.id === id)?.name, signed = c => `${c > 0 ? '+' : ''}${formatMoney(c)}`, many = n => n === 1 ? '1 traspaso' : `${n} traspasos`;
 const pairKey = p => `${p.out.id}:${p.into.id}`, clear = s => s.likely.pairs.filter(p => p.sure);
@@ -48,6 +48,11 @@ const origin = (s, a, date) => { const o = originOf(s.model, a.id, date); return
 const driftText = (s, d) => html`<p>El ${formatDate(d.date)} pusiste que en «${d.account.name}» había ${formatMoney(d.stated)}. Al traer movimientos anteriores, la app calcula ahora que ese día había ${formatMoney(d.now)}: ${formatMoney(Math.abs(d.excess))} ${d.excess > 0 ? 'de más' : 'de menos'}.</p>`;
 
 export const OWN_FORMS = {
+  /** Cada cuenta, sumada sin ninguna regla, junto al saldo que se ve en la lista. */
+  'plain-sum': {
+    open: s => html`<h2 id="dlg-t">Suma simple</h2><p>Todo lo que entra menos todo lo que sale en cada cuenta, sin mirar si es ingreso, gasto o traspaso.</p>${active(s).map(a => { const p = plainSum(s.provider, a, s.model.today); return html`<section class="below"><h3>${a.name}</h3>${sums([[`Entradas (${p.plusCount})`, p.plus], [`Salidas (${p.minusCount})`, p.minus], ['Entradas menos salidas', p.moves, 1], [`Saldo inicial del ${formatDate(p.from)}`, p.opening], ['Suma con el saldo inicial', p.total, 1], ['En la lista de cuentas', p.shown]])}${p.total !== p.shown && html`<p class="neg">No coinciden por ${formatMoney(Math.abs(p.total - p.shown))}. Es un fallo de la app.</p>`}${p.waiting > 0 && html`<p class="dim">Sin sumar: ${p.waiting === 1 ? '1 movimiento pendiente' : `${p.waiting} movimientos pendientes`}.</p>`}</section>`; })}<div class="acts shut">${button('Cerrar', 'close')}</div>`,
+    draft: () => ({})
+  },
   /** Lo importado de antes se sumó a un saldo que ya lo incluía. Se descuenta del saldo inicial. */
   drift: {
     open(s, { id }) {

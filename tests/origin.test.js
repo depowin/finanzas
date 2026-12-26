@@ -1,7 +1,7 @@
 // El saldo que puso la persona no cambia al traer movimientos de antes, y se ve de qué se compone. Todos los datos son inventados.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/data/memory.js'; import { buildModel, readData } from '../src/domain/model.js'; import { finish } from '../src/import/statement.js'; import { planImport } from '../src/import/match.js';
-import { importChanges } from '../src/usecases/importing.js'; import { beginAt, startingAt } from '../src/usecases/starting.js'; import { checkBalance, saveAccount } from '../src/usecases/movements.js'; import { drift, drifts, fixDrift, originOf } from '../src/usecases/origin.js';
+import { importChanges } from '../src/usecases/importing.js'; import { beginAt, startingAt } from '../src/usecases/starting.js'; import { checkBalance, saveAccount } from '../src/usecases/movements.js'; import { drift, drifts, fixDrift, originOf, plainSum } from '../src/usecases/origin.js';
 
 const eur = c => Math.round(c * 100), TODAY = '2027-03-17', BANK = [{ date: '2026-01-05', payee: 'Tienda', amount: -eur(10) }], BUYS = Array.from({ length: 10 }, (_, i) => ({ date: `2026-0${i % 9 + 1}-1${i % 9}`, payee: `Compra de Fondo ${i}`, amount: -eur(1500), invest: true }));
 async function family(worth = 20000) {
@@ -33,4 +33,8 @@ test('las partes suman el saldo', async () => {
   const h = await family(); await h.bring('Bróker', [...BUYS, { date: '2026-02-01', payee: 'Empresa', amount: eur(100) }, { date: '2027-03-12', payee: 'Tienda', amount: -eur(7) }]); for (const n of ['Bróker', 'Fondo']) assert.equal(originOf(h.model, h.id(n), TODAY).balance, h.balance(n));
   const fund = { other: h.id('Fondo'), count: 10, added: 0, amount: -eur(15000) }; assert.deepEqual(originOf(h.model, h.id('Bróker'), TODAY).parts, [{ key: 'income', other: null, count: 1, added: 0, amount: eur(100) }, { key: 'expense', other: null, count: 1, added: 0, amount: -eur(7) }, { key: 'out', ...fund }]);
   assert.deepEqual(originOf(h.model, h.id('Fondo'), TODAY).parts.map(p => [p.key, p.other, p.count]).slice(0, 1), [['in', h.id('Bróker'), 10]]);
+});
+test('la suma simple da lo mismo que el saldo de la lista y no suma lo pendiente', async () => {
+  const h = await family(); await h.bring('Bróker', [...BUYS, { date: '2026-02-01', payee: 'Empresa', amount: eur(100) }]); await h.p.save('Transactions', { accountId: h.id('Bróker'), expectedDate: '2027-03-25', budgetDate: '2027-03-25', description: 'Recibo', amount: -eur(9), type: 'expense', status: 'pending' });
+  const p = plainSum(h.p, h.model.accounts.find(a => a.name === 'Bróker'), TODAY); assert.deepEqual([p.plus, p.plusCount, p.minus, p.minusCount, p.moves, p.waiting], [eur(100), 1, -eur(15000), 10, -eur(14900), 1]); assert.deepEqual([p.total, p.shown], [eur(500), eur(500)]);
 });
